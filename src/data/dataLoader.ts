@@ -28,7 +28,7 @@ let newsIndexInflight: Promise<DailyNewsIndexItem[]> | null = null;
 const newsIssueCache = new Map<string, DailyNewsIssue>();
 const newsIssueInflight = new Map<string, Promise<DailyNewsIssue | null>>();
 
-function dataUrl(relPath: string): string {
+export function dataUrl(relPath: string): string {
   const base = import.meta.env.BASE_URL || './';
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
   return `${normalizedBase}data/${relPath}`;

@@ -273,79 +273,250 @@ function writeIssuesToOutDir(parsedIssues, outDir) {
   return sortedIndex;
 }
 
-function fetchFromGdrive() {
-  let searchOutput = '';
+function sleepMs(ms) {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function execGdrive(args, options = {}) {
+  const isWin = process.platform === 'win32';
+  const safeArgs = isWin
+    ? args.map((a) => (/[\s"&|<>^()]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a))
+    : args;
+  return execFileSync('gdrive', safeArgs, {
+    ...options,
+    shell: isWin,
+  });
+}
+
+function runGdriveJson(args) {
+  let stdout = '';
   try {
-    searchOutput = execFileSync(
-      'gdrive',
-      ['readonly', 'search', '--name-contains', '-news.md'],
-      { encoding: 'utf8' }
-    );
+    stdout = execGdrive([...args, '--json'], { encoding: 'utf8' });
   } catch (err) {
     const msg = err?.stderr || err?.message || String(err);
     throw new Error(
-      `Google Drive search failed (if rate-limited, retry in ~1 min or pass --file <local.md>):\n${msg}`
+      `Google Drive command failed (if rate-limited, retry in ~1 min or pass --file/--dir):\ngdrive ${args.join(' ')}\n${msg}`
     );
   }
-
-  const matches = [];
-  for (const line of searchOutput.split(/\r?\n/)) {
-    const m = line.trim().match(/^([a-zA-Z0-9_-]{15,})\s+(\d{4}-\d{2}-\d{2}-news\.md)\b/);
-    if (m) matches.push({ id: m[1], name: m[2] });
-  }
-  if (matches.length === 0) {
-    console.log('No YYYY-MM-DD-news.md files found on Google Drive.');
-    return [];
-  }
-
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdrive-news-'));
-  const parsed = [];
   try {
-    for (const file of matches) {
-      const dest = path.join(tmpDir, file.name);
-      execFileSync('gdrive', ['readonly', 'download', file.id, '-o', dest], {
-        stdio: 'pipe',
-      });
-      const md = fs.readFileSync(dest, 'utf8');
-      parsed.push(parseNewsMarkdown(md, file.name));
+    const parsed = JSON.parse(stdout || 'null');
+    return parsed;
+  } catch (err) {
+    throw new Error(`Failed to parse gdrive --json output for "${args.join(' ')}": ${err?.message || err}`);
+  }
+}
+
+function normalizeExt(rawExt) {
+  const lower = rawExt.toLowerCase();
+  return lower === 'jpeg' ? 'jpg' : lower;
+}
+
+function attachAndSaveImages(issue, imageCandidates, outDir, { force, acquireFile }) {
+  const imageDir = path.join(outDir, 'news', 'images', issue.date);
+  const validCandidates = imageCandidates.filter((c) => /\.(jpg|jpeg|png|webp)$/i.test(c.name));
+  if (validCandidates.length === 0) return { hasHeader: false, itemCount: 0 };
+
+  fs.mkdirSync(imageDir, { recursive: true });
+
+  let hasHeader = false;
+  let itemCount = 0;
+  const flatItems = issue.summarySections.flatMap((sec) => sec.items);
+
+  for (const candidate of validCandidates) {
+    const headerMatch = candidate.name.match(/^00(?:[_-]header)?(?:[_-](.+))?\.(jpg|jpeg|png|webp)$/i);
+    if (headerMatch) {
+      const ext = normalizeExt(headerMatch[2]);
+      const destFile = `00-header.${ext}`;
+      const destPath = path.join(imageDir, destFile);
+      if (force || !fs.existsSync(destPath) || fs.statSync(destPath).size === 0) {
+        acquireFile(candidate, destPath);
+      }
+      issue.headerImage = `news/images/${issue.date}/${destFile}`;
+      issue.headerImageAlt = headerMatch[1]
+        ? `${issue.date} 見出し画像：${headerMatch[1].replace(/[_-]+/g, ' ')}`
+        : issue.featureTitle || issue.title;
+      hasHeader = true;
+      continue;
     }
+
+    const itemMatch = candidate.name.match(/^(\d{2})[_-](.+)\.(jpg|jpeg|png|webp)$/i);
+    if (itemMatch) {
+      const num = Number(itemMatch[1]);
+      if (num < 1) continue;
+      const target = flatItems[num - 1];
+      if (!target) continue;
+
+      const ext = normalizeExt(itemMatch[3]);
+      const padded = String(num).padStart(2, '0');
+      const destFile = `${padded}.${ext}`;
+      const destPath = path.join(imageDir, destFile);
+      if (force || !fs.existsSync(destPath) || fs.statSync(destPath).size === 0) {
+        acquireFile(candidate, destPath);
+      }
+      target.image = `news/images/${issue.date}/${destFile}`;
+      target.imageAlt = `${itemMatch[2].replace(/[_-]+/g, ' ')} 図解`;
+      itemCount += 1;
+    }
+  }
+
+  return { hasHeader, itemCount };
+}
+
+function collectLocalImageCandidates(dirPath) {
+  if (!fs.existsSync(dirPath)) return [];
+  return fs
+    .readdirSync(dirPath, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(jpg|jpeg|png|webp)$/i.test(entry.name))
+    .map((entry) => ({
+      name: entry.name,
+      localPath: path.join(dirPath, entry.name),
+    }));
+}
+
+function copyLocalFile(candidate, destPath) {
+  fs.copyFileSync(candidate.localPath, destPath);
+}
+
+function downloadDriveFile(candidate, destPath) {
+  execGdrive(['readonly', 'download', candidate.id, '-o', destPath], {
+    stdio: 'pipe',
+  });
+  sleepMs(250);
+}
+
+function syncDriveFolderEntries(entries, outDir, force, tmpDir) {
+  const mdFiles = entries.filter((item) => /^\d{4}-\d{2}-\d{2}-news\.md$/i.test(item?.name || ''));
+  if (mdFiles.length === 0) return [];
+
+  const imageCandidates = entries.filter((item) => /\.(jpg|jpeg|png|webp)$/i.test(item?.name || ''));
+  const parsedIssues = [];
+
+  for (const file of mdFiles) {
+    const mdDest = path.join(tmpDir, file.name);
+    downloadDriveFile(file, mdDest);
+    const md = fs.readFileSync(mdDest, 'utf8');
+    const issue = parseNewsMarkdown(md, file.name);
+    const imgStats = attachAndSaveImages(issue, imageCandidates, outDir, {
+      force,
+      acquireFile: downloadDriveFile,
+    });
+    parsedIssues.push({ issue, imgStats });
+  }
+  return parsedIssues;
+}
+
+function fetchFromGdrive({ folderId, outDir, force }) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdrive-news-'));
+  try {
+    if (folderId) {
+      const folderEntries = runGdriveJson(['readonly', 'ls', folderId]);
+      if (!Array.isArray(folderEntries) || folderEntries.length === 0) {
+        console.log(`No files found in Google Drive folder ${folderId}.`);
+        return [];
+      }
+      return syncDriveFolderEntries(folderEntries, outDir, force, tmpDir);
+    }
+
+    const searchResults = runGdriveJson(['readonly', 'search', '--name-contains', '-news.md']);
+    const matches = Array.isArray(searchResults)
+      ? searchResults.filter((item) => /^\d{4}-\d{2}-\d{2}-news\.md$/i.test(item?.name || ''))
+      : [];
+    if (matches.length === 0) {
+      console.log('No YYYY-MM-DD-news.md files found on Google Drive.');
+      return [];
+    }
+
+    const parsedIssues = [];
+    const folderCache = new Map();
+
+    for (const file of matches) {
+      const mdDest = path.join(tmpDir, file.name);
+      downloadDriveFile(file, mdDest);
+      const md = fs.readFileSync(mdDest, 'utf8');
+      const issue = parseNewsMarkdown(md, file.name);
+
+      let siblingEntries = [];
+      let parentId = Array.isArray(file.parents) && file.parents[0] ? file.parents[0] : '';
+      if (!parentId) {
+        const info = runGdriveJson(['readonly', 'info', file.id]);
+        parentId = Array.isArray(info?.parents) && info.parents[0] ? info.parents[0] : '';
+      }
+      if (parentId) {
+        if (!folderCache.has(parentId)) {
+          const listed = runGdriveJson(['readonly', 'ls', parentId]);
+          folderCache.set(parentId, Array.isArray(listed) ? listed : []);
+          sleepMs(250);
+        }
+        siblingEntries = folderCache.get(parentId) || [];
+      }
+
+      const imageCandidates = siblingEntries.filter((item) => /\.(jpg|jpeg|png|webp)$/i.test(item?.name || ''));
+      const imgStats = attachAndSaveImages(issue, imageCandidates, outDir, {
+        force,
+        acquireFile: downloadDriveFile,
+      });
+      parsedIssues.push({ issue, imgStats });
+    }
+    return parsedIssues;
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-  return parsed;
 }
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const outDir = args['out-dir'] ? path.resolve(args['out-dir']) : DEFAULT_OUT_DIR;
+  const force = args.force === 'true';
 
-  const issues = [];
+  const syncedResults = [];
   if (args.file) {
     const filePath = path.resolve(args.file);
     const md = fs.readFileSync(filePath, 'utf8');
-    issues.push(parseNewsMarkdown(md, path.basename(filePath)));
+    const issue = parseNewsMarkdown(md, path.basename(filePath));
+    const candidates = collectLocalImageCandidates(path.dirname(filePath));
+    const imgStats = attachAndSaveImages(issue, candidates, outDir, {
+      force,
+      acquireFile: copyLocalFile,
+    });
+    syncedResults.push({ issue, imgStats });
   } else if (args.dir) {
     const dirPath = path.resolve(args.dir);
-    for (const entry of fs.readdirSync(dirPath)) {
-      if (/^\d{4}-\d{2}-\d{2}-news\.md$/i.test(entry)) {
-        const md = fs.readFileSync(path.join(dirPath, entry), 'utf8');
-        issues.push(parseNewsMarkdown(md, entry));
+    const targetDirs = [dirPath];
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        targetDirs.push(path.join(dirPath, entry.name));
+      }
+    }
+    for (const subDir of targetDirs) {
+      const candidates = collectLocalImageCandidates(subDir);
+      for (const entry of fs.readdirSync(subDir, { withFileTypes: true })) {
+        if (entry.isFile() && /^\d{4}-\d{2}-\d{2}-news\.md$/i.test(entry.name)) {
+          const md = fs.readFileSync(path.join(subDir, entry.name), 'utf8');
+          const issue = parseNewsMarkdown(md, entry.name);
+          const imgStats = attachAndSaveImages(issue, candidates, outDir, {
+            force,
+            acquireFile: copyLocalFile,
+          });
+          syncedResults.push({ issue, imgStats });
+        }
       }
     }
   } else {
-    issues.push(...fetchFromGdrive());
+    syncedResults.push(...fetchFromGdrive({ folderId: args['folder-id'], outDir, force }));
   }
 
-  if (issues.length === 0) {
+  if (syncedResults.length === 0) {
     console.log('No issues parsed.');
     return;
   }
 
+  const issues = syncedResults.map((r) => r.issue);
   const index = writeIssuesToOutDir(issues, outDir);
   console.log(`Synced ${issues.length} issue(s) -> total archive issues: ${index.length}`);
-  for (const iss of issues) {
+  for (const { issue: iss, imgStats } of syncedResults) {
     console.log(
-      `  - ${iss.date}: ${iss.newsItemCount} summary items (${iss.categories.join('/')}), ${iss.featureSections.length} feature sections, ${iss.questionCount} questions`
+      `  - ${iss.date}: ${iss.newsItemCount} summary items (${iss.categories.join('/')}), ${iss.featureSections.length} feature sections, ${iss.questionCount} questions, headerImage: ${imgStats.hasHeader ? 'yes' : 'no'}, itemImages: ${imgStats.itemCount}`
     );
   }
 }

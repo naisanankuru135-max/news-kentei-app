@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CATEGORY_META, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
+import { CATEGORY_META, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT, dataUrl } from '../data/dataLoader';
 import {
   DailyNewsIndexItem,
   ExamTarget,
@@ -496,6 +496,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             )}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-4">
+            {dailyNewsIndex[0].headerImage && (
+              <button
+                type="button"
+                onClick={() => onOpenNewsPage('issue', dailyNewsIndex[0].date)}
+                className="w-full sm:w-44 aspect-video rounded-[4px] overflow-hidden border border-[var(--border)] bg-[var(--surface-alt)] shrink-0 cursor-pointer"
+              >
+                <img
+                  src={dataUrl(dailyNewsIndex[0].headerImage)}
+                  alt={dailyNewsIndex[0].headerImageAlt || dailyNewsIndex[0].title}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            )}
             <div className="space-y-1 flex-1 min-w-[220px]">
               <div className="text-xs text-[var(--dim)] tabular-nums">
                 {formatJapaneseDate(dailyNewsIndex[0].date)} ・ {dailyNewsIndex[0].newsItemCount}本 / 予想問題 {dailyNewsIndex[0].questionCount}問

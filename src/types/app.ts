@@ -64,6 +64,8 @@ export type QuizMode =
 export interface NewsParagraph {
   text: string;
   source?: string;
+  image?: string;
+  imageAlt?: string;
 }
 
 export interface NewsSummarySection {
@@ -93,6 +95,8 @@ export interface DailyNewsIndexItem {
   newsItemCount: number;
   questionCount: number;
   excerpt: string;
+  headerImage?: string;
+  headerImageAlt?: string;
 }
 
 export interface DailyNewsIssue extends DailyNewsIndexItem {

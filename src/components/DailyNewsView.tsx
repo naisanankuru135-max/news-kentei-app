@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bookmark, Check, ChevronLeft, ChevronRight, Copy, RotateCcw, Search } from 'lucide-react';
-import { loadDailyNewsIssue } from '../data/dataLoader';
+import { Bookmark, Check, ChevronLeft, ChevronRight, Copy, Maximize2, RotateCcw, Search, X } from 'lucide-react';
+import { dataUrl, loadDailyNewsIssue } from '../data/dataLoader';
 import {
   DailyNewsIndexItem,
   DailyNewsIssue,
@@ -74,11 +74,13 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
   // 予想問題の解答状態（問題番号 -> 選択した記号・確定状態）
   const [qSelections, setQSelections] = useState<Record<number, string>>({});
   const [qRevealed, setQRevealed] = useState<Record<number, boolean>>({});
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
 
   useEffect(() => {
     setSummaryCatFilter('すべて');
     setQSelections({});
     setQRevealed({});
+    setLightbox(null);
     if (!activeDate || viewMode !== 'issue') return;
     let mounted = true;
     setIssueLoading(true);
@@ -98,6 +100,15 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
       mounted = false;
     };
   }, [activeDate, viewMode]);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightbox(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightbox]);
 
   const readSet = useMemo(() => new Set(progress.readNewsIds || []), [progress.readNewsIds]);
   const bookmarkSet = useMemo(
@@ -266,6 +277,23 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                     key={item.date}
                     className="p-5 flex flex-wrap items-start justify-between gap-4 hover:bg-[var(--surface-alt)]/40"
                   >
+                    {item.headerImage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectIssue(item.date);
+                          onChangeViewMode('issue');
+                        }}
+                        className="w-full sm:w-40 aspect-video rounded-[4px] overflow-hidden border border-[var(--border)] bg-[var(--surface-alt)] shrink-0 cursor-pointer"
+                      >
+                        <img
+                          src={dataUrl(item.headerImage)}
+                          alt={item.headerImageAlt || item.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    )}
                     <div className="space-y-1.5 flex-1 min-w-[240px]">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-bold tabular-nums">
@@ -387,6 +415,44 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
             </div>
           </header>
 
+          {/* 見出し画像（同フォルダ 00_header） */}
+          {issue.headerImage && (
+            <figure className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-3 space-y-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setLightbox({
+                    src: dataUrl(issue.headerImage!),
+                    alt: issue.headerImageAlt || issue.title,
+                  })
+                }
+                className="group relative block w-full overflow-hidden rounded-[4px] border border-[var(--border)] bg-[var(--surface-alt)] cursor-pointer"
+              >
+                <img
+                  src={dataUrl(issue.headerImage)}
+                  alt={issue.headerImageAlt || issue.title}
+                  className="w-full aspect-video object-cover"
+                />
+              </button>
+              <figcaption className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--dim)] px-1">
+                <span>本日の特集見出し：{issue.featureTitle || issue.title}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightbox({
+                      src: dataUrl(issue.headerImage!),
+                      alt: issue.headerImageAlt || issue.title,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 hover:text-[var(--text)] cursor-pointer"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  画像を拡大
+                </button>
+              </figcaption>
+            </figure>
+          )}
+
           {/* 第1部：今日のニュースまとめ（全分野・全文） */}
           <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
@@ -419,10 +485,50 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                     </h4>
                     <div className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-[4px]">
                       {sec.items.map((item, idx) => (
-                        <div key={idx} className="p-4 space-y-1.5 text-sm leading-relaxed text-[var(--dim)]">
-                          <p>{renderFormattedText(item.text)}</p>
-                          {item.source && (
-                            <div className="text-[11px] text-[var(--dim)]">出典：{item.source}</div>
+                        <div
+                          key={idx}
+                          className={
+                            item.image
+                              ? 'p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-start'
+                              : 'p-4 space-y-1.5'
+                          }
+                        >
+                          <div
+                            className={
+                              item.image
+                                ? 'md:col-span-7 space-y-1.5 text-sm leading-relaxed text-[var(--dim)]'
+                                : 'space-y-1.5 text-sm leading-relaxed text-[var(--dim)]'
+                            }
+                          >
+                            <p>{renderFormattedText(item.text)}</p>
+                            {item.source && (
+                              <div className="text-[11px] text-[var(--dim)]">出典：{item.source}</div>
+                            )}
+                          </div>
+                          {item.image && (
+                            <div className="md:col-span-5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLightbox({
+                                    src: dataUrl(item.image!),
+                                    alt: item.imageAlt || sec.category,
+                                  })
+                                }
+                                className="group block w-full text-left cursor-pointer space-y-1"
+                              >
+                                <img
+                                  src={dataUrl(item.image)}
+                                  alt={item.imageAlt || sec.category}
+                                  loading="lazy"
+                                  className="w-full aspect-video object-cover rounded-[4px] border border-[var(--border)] group-hover:border-[var(--border-strong)] bg-[var(--surface-alt)]"
+                                />
+                                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--dim)] group-hover:text-[var(--text)]">
+                                  <Maximize2 className="w-3 h-3" />
+                                  図解を拡大表示
+                                </span>
+                              </button>
+                            </div>
                           )}
                         </div>
                       ))}
@@ -603,6 +709,39 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
           )}
 
           <AdSlot placement="reference" />
+        </div>
+      )}
+
+      {/* 画像拡大モーダル（ライトボックス） */}
+      {lightbox && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.alt}
+          onClick={() => setLightbox(null)}
+          className="fixed inset-0 z-50 bg-black/80 p-4 sm:p-8 flex flex-col items-center justify-center gap-3"
+        >
+          <div className="w-full max-w-5xl flex justify-end">
+            <button
+              type="button"
+              onClick={() => setLightbox(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[var(--surface)] text-[var(--text)] border border-[var(--border-strong)] rounded-[4px] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              閉じる（Esc）
+            </button>
+          </div>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-5xl flex flex-col items-center gap-2"
+          >
+            <img
+              src={lightbox.src}
+              alt={lightbox.alt}
+              className="max-h-[80vh] max-w-[92vw] w-auto h-auto object-contain rounded-[4px] border border-[var(--border)] bg-[var(--surface)]"
+            />
+            <div className="text-xs text-white/90 text-center px-2">{lightbox.alt}</div>
+          </div>
         </div>
       )}
     </div>
