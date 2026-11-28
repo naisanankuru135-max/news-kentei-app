@@ -6,7 +6,6 @@ import {
   ExamTarget,
   ManualMockRecord,
   MockHistoryRecord,
-  NewsItem,
   OptionKey,
   QuizMode,
   QuizQuestion,
@@ -19,16 +18,12 @@ import {
   clearActiveSession,
   deleteManualMock,
   getTodayString,
-  loadCustomNews,
   loadProgress,
   loadThemePreference,
   recordAnswer,
   saveActiveSession,
-  saveCustomNews,
   saveProgress,
   saveThemePreference,
-  toggleNewsBookmark,
-  toggleNewsRead,
   toggleQuizBookmark,
   upsertManualMock,
 } from './utils/storage';
@@ -41,16 +36,14 @@ import {
 } from './services/firebaseSync';
 import { OverviewView } from './components/OverviewView';
 import { QuizView } from './components/QuizView';
-import { NewsView } from './components/NewsView';
 import { ReferenceView } from './components/ReferenceView';
 import { SettingsView } from './components/SettingsView';
 
-type AppTab = 'overview' | 'quiz' | 'news' | 'reference' | 'settings';
+type AppTab = 'overview' | 'quiz' | 'reference' | 'settings';
 
 const TABS: Array<{ id: AppTab; label: string }> = [
   { id: 'overview', label: '概要・模試' },
   { id: 'quiz', label: '問題演習' },
-  { id: 'news', label: '時事ニュース' },
   { id: 'reference', label: '論点・分析' },
   { id: 'settings', label: '設定・同期' },
 ];
@@ -58,7 +51,6 @@ const TABS: Array<{ id: AppTab; label: string }> = [
 export const App: React.FC = () => {
   const [tab, setTab] = useState<AppTab>('overview');
   const [progress, setProgress] = useState<UserProgress>(() => loadProgress());
-  const [customNews, setCustomNews] = useState<NewsItem[]>(() => loadCustomNews());
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
   const [user, setUser] = useState<User | null>(null);
   const [syncStatus, setSyncStatus] = useState<string>('ローカル保存');
@@ -269,12 +261,6 @@ export const App: React.FC = () => {
     applyProgress({ ...progress, examTarget });
   };
 
-  const handleAddNews = (item: NewsItem) => {
-    const updated = [item, ...customNews];
-    setCustomNews(updated);
-    saveCustomNews(updated);
-  };
-
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg)] text-[var(--text)]">
       {/* ヘッダー題字バー */}
@@ -285,7 +271,7 @@ export const App: React.FC = () => {
               ニュース検定 総合学習帳
             </h1>
             <span className="hidden sm:inline text-xs text-[var(--dim)]">
-              時事整理・過去演習・模試記録
+              演習・論点辞書・模試記録
             </span>
           </div>
           <div className="flex items-center gap-3">
@@ -335,7 +321,6 @@ export const App: React.FC = () => {
             onUpsertManualMock={handleUpsertManualMock}
             onDeleteManualMock={handleDeleteManualMock}
             onUpdateExamTarget={handleUpdateExamTarget}
-            onOpenNews={() => setTab('news')}
           />
         )}
 
@@ -357,25 +342,6 @@ export const App: React.FC = () => {
               setHighlightedFactId(fid);
               setTab('reference');
             }}
-          />
-        )}
-
-        {tab === 'news' && (
-          <NewsView
-            progress={progress}
-            customNews={customNews}
-            onAddNews={handleAddNews}
-            onToggleRead={(id) => {
-              const next = toggleNewsRead(id, progress);
-              setProgress(next);
-              queueCloudSave(next, user);
-            }}
-            onToggleBookmark={(id) => {
-              const next = toggleNewsBookmark(id, progress);
-              setProgress(next);
-              queueCloudSave(next, user);
-            }}
-            onPracticeCategory={(cat) => startQuizMode('category', cat)}
           />
         )}
 

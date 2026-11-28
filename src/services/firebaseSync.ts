@@ -239,10 +239,6 @@ export function mergeUserProgress(
     manualMocks: mergedManualMocks,
     examTarget: local.examTarget || cloud.examTarget,
     shuffleOptions: local.shuffleOptions ?? cloud.shuffleOptions ?? true,
-    readNewsIds: Array.from(new Set([...(local.readNewsIds || []), ...(cloud.readNewsIds || [])])),
-    bookmarkedNewsIds: Array.from(
-      new Set([...(local.bookmarkedNewsIds || []), ...(cloud.bookmarkedNewsIds || [])])
-    ),
   };
 }
 

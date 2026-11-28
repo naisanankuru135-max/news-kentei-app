@@ -137,20 +137,4 @@ export interface UserProgress {
   manualMocks?: ManualMockRecord[];
   examTarget?: ExamTarget;
   shuffleOptions?: boolean;
-  readNewsIds?: string[];
-  bookmarkedNewsIds?: string[];
-}
-
-export type NewsCategory = 'すべて' | '国会' | '選挙' | '外交' | '地方自治' | '経済・社会';
-
-export interface NewsItem {
-  id: string;
-  category: Exclude<NewsCategory, 'すべて'>;
-  title: string;
-  summary: string;
-  studentPoint: string;
-  date: string;
-  readTime: string;
-  relatedQuizCategory?: string;
-  isUserAdded?: boolean;
 }

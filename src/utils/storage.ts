@@ -3,7 +3,6 @@ import {
   ExamTarget,
   ManualMockRecord,
   MockHistoryRecord,
-  NewsItem,
   OptionKey,
   QuizMode,
   ResumeSession,
@@ -11,8 +10,6 @@ import {
 } from '../types/app';
 
 const STORAGE_KEY = 'quiz_master_progress_v1';
-const CUSTOM_NEWS_KEY = 'news_kentei_custom_news_v1';
-const GEMINI_KEY_STORAGE = 'news_kentei_gemini_key_v1';
 const THEME_STORAGE_KEY = 'news_kentei_theme_v1';
 
 export function toLocalDateString(date: Date): string {
@@ -59,8 +56,6 @@ export function getDefaultProgress(): UserProgress {
     manualMocks: [],
     examTarget: getDefaultExamTarget(),
     shuffleOptions: true,
-    readNewsIds: [],
-    bookmarkedNewsIds: [],
   };
 }
 
@@ -81,8 +76,6 @@ export function loadProgress(): UserProgress {
     if (!data.manualMocks) data.manualMocks = [];
     if (!data.examTarget) data.examTarget = getDefaultExamTarget();
     if (data.shuffleOptions === undefined) data.shuffleOptions = true;
-    if (!data.readNewsIds) data.readNewsIds = [];
-    if (!data.bookmarkedNewsIds) data.bookmarkedNewsIds = [];
 
     const today = getTodayString();
     if (data.streak.lastActiveDate && data.streak.lastActiveDate !== today) {
@@ -310,48 +303,6 @@ export function toggleQuizBookmark(quizId: string, base?: UserProgress): UserPro
   else progress.bookmarks.push(quizId);
   saveProgress(progress);
   return progress;
-}
-
-export function toggleNewsRead(newsId: string, base?: UserProgress): UserProgress {
-  const progress = base ? structuredClone(base) : loadProgress();
-  const set = new Set(progress.readNewsIds || []);
-  if (set.has(newsId)) set.delete(newsId);
-  else set.add(newsId);
-  progress.readNewsIds = Array.from(set);
-  saveProgress(progress);
-  return progress;
-}
-
-export function toggleNewsBookmark(newsId: string, base?: UserProgress): UserProgress {
-  const progress = base ? structuredClone(base) : loadProgress();
-  const set = new Set(progress.bookmarkedNewsIds || []);
-  if (set.has(newsId)) set.delete(newsId);
-  else set.add(newsId);
-  progress.bookmarkedNewsIds = Array.from(set);
-  saveProgress(progress);
-  return progress;
-}
-
-export function loadCustomNews(): NewsItem[] {
-  try {
-    const raw = localStorage.getItem(CUSTOM_NEWS_KEY);
-    return raw ? (JSON.parse(raw) as NewsItem[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveCustomNews(items: NewsItem[]): void {
-  localStorage.setItem(CUSTOM_NEWS_KEY, JSON.stringify(items));
-}
-
-export function loadGeminiApiKey(): string {
-  return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
-}
-
-export function saveGeminiApiKey(key: string): void {
-  if (key.trim()) localStorage.setItem(GEMINI_KEY_STORAGE, key.trim());
-  else localStorage.removeItem(GEMINI_KEY_STORAGE);
 }
 
 export function loadThemePreference(): 'light' | 'dark' {

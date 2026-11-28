@@ -19,7 +19,6 @@ interface OverviewViewProps {
   onUpsertManualMock: (record: ManualMockRecord) => void;
   onDeleteManualMock: (id: string) => void;
   onUpdateExamTarget: (target: ExamTarget) => void;
-  onOpenNews: () => void;
 }
 
 function daysUntilDate(dateStr: string): number {
@@ -54,7 +53,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onUpsertManualMock,
   onDeleteManualMock,
   onUpdateExamTarget,
-  onOpenNews,
 }) => {
   const today = getTodayString();
   const todayCount = getTodayStudyCount(progress);
@@ -403,13 +401,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 本番模試（45問）
               </button>
             </div>
-            <button
-              type="button"
-              onClick={onOpenNews}
-              className="mt-1 text-xs text-[var(--info)] hover:underline text-right cursor-pointer"
-            >
-              時事ニュースまとめを読む →
-            </button>
           </div>
         </div>
       </section>

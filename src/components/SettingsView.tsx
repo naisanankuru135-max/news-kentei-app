@@ -10,8 +10,6 @@ import {
 } from '../services/firebaseSync';
 import {
   getDefaultProgress,
-  loadGeminiApiKey,
-  saveGeminiApiKey,
 } from '../utils/storage';
 
 interface SettingsViewProps {
@@ -36,8 +34,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authMsg, setAuthMsg] = useState<string | null>(null);
-  const [geminiKey, setGeminiKey] = useState(() => loadGeminiApiKey());
-  const [keySavedMsg, setKeySavedMsg] = useState<string | null>(null);
   const [dailyGoalInput, setDailyGoalInput] = useState(String(progress.dailyGoal || 30));
 
   const handleGoogleLogin = async () => {
@@ -263,36 +259,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
         </div>
-      </section>
-
-      {/* 任意の Gemini API キー（ニュース要約機能用・ローカル専用） */}
-      <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-3">
-        <h2 className="font-serif-jp text-lg font-bold border-b border-[var(--border)] pb-3">
-          ニュース記事要約用 API キー（任意）
-        </h2>
-        <p className="text-xs text-[var(--dim)]">
-          時事ニュースタブで記事本文の自動要約を使う場合のみ入力してください。ブラウザの localStorage のみに保存され、クラウドには送信されません。
-        </p>
-        <div className="flex gap-2">
-          <input
-            type="password"
-            value={geminiKey}
-            onChange={(e) => setGeminiKey(e.target.value)}
-            placeholder="AIza..."
-            className="flex-1 px-3 py-2 text-sm border border-[var(--border)] rounded-[4px] bg-[var(--bg)]"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              saveGeminiApiKey(geminiKey);
-              setKeySavedMsg(geminiKey.trim() ? 'キーをローカル保存しました。' : 'キーを削除しました。');
-            }}
-            className="px-3.5 py-2 text-xs border border-[var(--border-strong)] rounded-[4px] cursor-pointer"
-          >
-            保存
-          </button>
-        </div>
-        {keySavedMsg && <div className="text-xs text-[var(--ok)]">{keySavedMsg}</div>}
       </section>
 
       {/* バックアップ・初期化 */}
