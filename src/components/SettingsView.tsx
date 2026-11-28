@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { User } from 'firebase/auth';
-import { UserProgress } from '../types/app';
+import { SyncStatusInfo, UserProgress } from '../types/app';
 import {
   loginWithEmail,
   loginWithGoogle,
@@ -8,33 +8,43 @@ import {
   resetPasswordByEmail,
   signUpWithEmail,
 } from '../services/firebaseSync';
-import {
-  getDefaultProgress,
-} from '../utils/storage';
+import { normalizeProgress } from '../utils/storage';
 
 interface SettingsViewProps {
   user: User | null;
-  syncStatus: string;
+  syncInfo: SyncStatusInfo;
   progress: UserProgress;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onUpdateProgress: (next: UserProgress) => void;
   onForceSync: () => Promise<void>;
+  onResetProgress: () => Promise<void>;
+}
+
+function formatSyncLabel(user: User | null, info: SyncStatusInfo): string {
+  if (!user) return 'ローカル保存（未ログイン）';
+  if (info.state === 'syncing') return '同期中...';
+  if (info.state === 'pending') return `同期待ち（未送信 ${info.pendingCount} 件）`;
+  if (info.state === 'error') return `同期エラー（再試行待ち）`;
+  if (info.state === 'synced') return '同期済み';
+  return '接続待機中';
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   user,
-  syncStatus,
+  syncInfo,
   progress,
   theme,
   onToggleTheme,
   onUpdateProgress,
   onForceSync,
+  onResetProgress,
 }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authMsg, setAuthMsg] = useState<string | null>(null);
   const [dailyGoalInput, setDailyGoalInput] = useState(String(progress.dailyGoal || 30));
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const handleGoogleLogin = async () => {
     setAuthMsg(null);
@@ -97,10 +107,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as UserProgress;
+        const parsed = JSON.parse(String(reader.result));
         if (parsed && typeof parsed === 'object' && parsed.history) {
-          onUpdateProgress(parsed);
+          onUpdateProgress(normalizeProgress(parsed));
           setAuthMsg('バックアップデータを復元しました。');
+        } else {
+          setAuthMsg('無効なバックアップ形式です。');
         }
       } catch {
         setAuthMsg('JSON ファイルの読み込みに失敗しました。');
@@ -113,9 +125,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="max-w-2xl space-y-6">
       {/* Firebase 同期 */}
       <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-4">
-        <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-3">
           <h2 className="font-serif-jp text-lg font-bold">クラウド同期（Firebase）</h2>
-          <span className="text-xs text-[var(--dim)]">{syncStatus}</span>
+          <span className="text-xs text-[var(--dim)]">{formatSyncLabel(user, syncInfo)}</span>
         </div>
 
         {user ? (
@@ -123,17 +135,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="text-sm">
               ログイン中: <span className="font-medium">{user.email || user.displayName || user.uid}</span>
             </div>
+            {syncInfo.lastError && (
+              <div className="text-xs text-[var(--accent)]">{syncInfo.lastError}</div>
+            )}
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => onForceSync()}
+                onClick={() => void onForceSync()}
                 className="px-3.5 py-2 text-xs font-medium bg-[var(--text)] text-[var(--bg)] rounded-[4px] cursor-pointer"
               >
-                今すぐ手動同期
+                {syncInfo.pendingCount > 0 ? '未送信データを今すぐ再送' : '今すぐ手動同期'}
               </button>
               <button
                 type="button"
-                onClick={() => logoutFromFirebase()}
+                onClick={() => void logoutFromFirebase()}
                 className="px-3.5 py-2 text-xs border border-[var(--border)] rounded-[4px] cursor-pointer"
               >
                 ログアウト
@@ -143,7 +158,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ) : (
           <div className="space-y-4">
             <p className="text-xs text-[var(--dim)] leading-relaxed">
-              既存の <code>quiz-master-app</code> / <code>news-kentei-dashboard</code> と共通のアカウントでログインすると、過去の解答履歴・復習状態・模試記録がそのまま引き継がれます。
+              ログインは任意です。ログインすると複数の端末間で解答履歴・忘却曲線・模試記録を同期できます（既存の <code>quiz-master-app</code> データをそのまま引き継げます）。
             </p>
             <button
               type="button"
@@ -209,7 +224,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium">選択肢のシャッフル出題</div>
-            <div className="text-xs text-[var(--dim)]">出題ごとに選択肢A〜Dの表示順を入れ替えます</div>
+            <div className="text-xs text-[var(--dim)]">出題ごとに選択肢1〜4の並び順を入れ替えます</div>
           </div>
           <input
             type="checkbox"
@@ -219,6 +234,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             }
           />
         </div>
+
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="text-sm font-medium">本番模試の合格基準ライン</div>
+            <div className="text-xs text-[var(--dim)]">受験する級に合わせて判定基準を切り替えられます</div>
+          </div>
+          <div className="flex gap-1.5 text-xs">
+            {([70, 80] as const).map((th) => (
+              <button
+                key={th}
+                type="button"
+                onClick={() => onUpdateProgress({ ...progress, mockPassThreshold: th })}
+                className={`px-3 py-1.5 border rounded-[4px] cursor-pointer tabular-nums ${
+                  (progress.mockPassThreshold || 70) === th
+                    ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                    : 'border-[var(--border)] text-[var(--dim)]'
+                }`}
+              >
+                {th}%
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium">配色テーマ</div>
@@ -232,6 +271,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {theme === 'dark' ? 'ライトへ切替' : 'ダークへ切替'}
           </button>
         </div>
+
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium">1日の目標問題数</div>
@@ -266,7 +306,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h2 className="font-serif-jp text-lg font-bold border-b border-[var(--border)] pb-3">
           データ管理
         </h2>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 items-center">
           <button
             type="button"
             onClick={handleExport}
@@ -278,17 +318,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             JSON から復元
             <input type="file" accept=".json" onChange={handleImport} className="hidden" />
           </label>
-          <button
-            type="button"
-            onClick={() => {
-              if (window.confirm('ローカルの学習記録をすべて初期化しますか？')) {
-                onUpdateProgress(getDefaultProgress());
-              }
-            }}
-            className="px-3.5 py-2 text-xs border border-[var(--accent)] text-[var(--accent)] rounded-[4px] cursor-pointer"
-          >
-            ローカル記録を初期化
-          </button>
+          {!confirmReset ? (
+            <button
+              type="button"
+              onClick={() => setConfirmReset(true)}
+              className="px-3.5 py-2 text-xs border border-[var(--accent)] text-[var(--accent)] rounded-[4px] cursor-pointer"
+            >
+              学習記録を初期化
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmReset(false);
+                  void onResetProgress();
+                }}
+                className="px-3 py-2 text-xs bg-[var(--accent)] text-white rounded-[4px] cursor-pointer"
+              >
+                初期化を実行
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="px-3 py-2 text-xs border border-[var(--border)] rounded-[4px] cursor-pointer"
+              >
+                取消
+              </button>
+            </span>
+          )}
         </div>
       </section>
     </div>

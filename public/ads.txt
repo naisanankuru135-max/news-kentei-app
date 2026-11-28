@@ -1,0 +1,3 @@
+# Google AdSense ads.txt テンプレート
+# 独自ドメイン / AdSense 承認後に、ご自身のパブリッシャー ID（pub-XXXXXXXXXXXXXXXX）へ書き換えて配置してください。
+# google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0

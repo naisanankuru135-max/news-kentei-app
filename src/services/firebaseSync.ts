@@ -24,14 +24,22 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { DEFAULT_FIREBASE_CONFIG, FirebaseConfig } from '../config/firebaseConfig';
-import { ManualMockRecord, MockHistoryRecord, UserProgress } from '../types/app';
+import {
+  ManualMockRecord,
+  MockHistoryRecord,
+  SyncStatusInfo,
+  UserProgress,
+} from '../types/app';
+import { normalizeProgress } from '../utils/storage';
 
 const CONFIG_STORAGE_KEY = 'quiz_firebase_config_v1';
 
 export function getStoredFirebaseConfig(): FirebaseConfig {
   try {
-    const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
-    if (raw) return JSON.parse(raw) as FirebaseConfig;
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+      if (raw) return JSON.parse(raw) as FirebaseConfig;
+    }
   } catch {
     // fallback to default
   }
@@ -95,6 +103,10 @@ export async function resetPasswordByEmail(email: string): Promise<void> {
 export async function logoutFromFirebase(): Promise<void> {
   const { auth } = getFirebaseServices();
   if (auth) await signOut(auth);
+  pendingWrite = null;
+  if (debounceTimer) clearTimeout(debounceTimer);
+  if (retryTimer) clearTimeout(retryTimer);
+  updateSyncStatus({ state: 'idle', pendingCount: 0, lastError: undefined });
 }
 
 export function onAuthStatusChange(callback: (user: User | null) => void): () => void {
@@ -108,10 +120,13 @@ export function onAuthStatusChange(callback: (user: User | null) => void): () =>
 }
 
 export function mergeUserProgress(
-  local: UserProgress,
-  cloud: UserProgress,
+  localRaw: UserProgress,
+  cloudRaw: UserProgress,
   validQuizIds?: string[]
 ): UserProgress {
+  const local = normalizeProgress(localRaw);
+  const cloud = normalizeProgress(cloudRaw);
+
   const mergedHistory = { ...(cloud.history || {}) };
   for (const [quizId, localRecord] of Object.entries(local.history || {})) {
     const cloudRecord = mergedHistory[quizId];
@@ -129,9 +144,23 @@ export function mergeUserProgress(
     }
   }
 
-  const mergedBookmarks = Array.from(
-    new Set([...(local.bookmarks || []), ...(cloud.bookmarks || [])])
-  );
+  let mergedBookmarks: string[];
+  let mergedBookmarksUpdatedAt: string | undefined;
+  const localBmTime = local.bookmarksUpdatedAt ? new Date(local.bookmarksUpdatedAt).getTime() : 0;
+  const cloudBmTime = cloud.bookmarksUpdatedAt ? new Date(cloud.bookmarksUpdatedAt).getTime() : 0;
+  if (localBmTime > 0 || cloudBmTime > 0) {
+    if (localBmTime >= cloudBmTime) {
+      mergedBookmarks = [...(local.bookmarks || [])];
+      mergedBookmarksUpdatedAt = local.bookmarksUpdatedAt;
+    } else {
+      mergedBookmarks = [...(cloud.bookmarks || [])];
+      mergedBookmarksUpdatedAt = cloud.bookmarksUpdatedAt;
+    }
+  } else {
+    mergedBookmarks = Array.from(
+      new Set([...(local.bookmarks || []), ...(cloud.bookmarks || [])])
+    );
+  }
 
   const streakCurrent = Math.max(local.streak?.current || 0, cloud.streak?.current || 0);
   const lastActiveDate =
@@ -211,8 +240,13 @@ export function mergeUserProgress(
     .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime())
     .slice(0, 50);
 
+  const deletedManualIds = new Set([
+    ...(local.deletedManualMockIds || []),
+    ...(cloud.deletedManualMockIds || []),
+  ]);
   const manualMockMap = new Map<string, ManualMockRecord>();
   for (const item of [...(cloud.manualMocks || []), ...(local.manualMocks || [])]) {
+    if (deletedManualIds.has(item.id)) continue;
     const prev = manualMockMap.get(item.id);
     if (!prev || (item.updatedAt || '') > (prev.updatedAt || '')) {
       manualMockMap.set(item.id, item);
@@ -222,9 +256,15 @@ export function mergeUserProgress(
     b.takenDate.localeCompare(a.takenDate)
   );
 
+  const mergedLegacy: Record<string, unknown> = {
+    ...(cloud.legacyFields || {}),
+    ...(local.legacyFields || {}),
+  };
+
   return {
     history: finalHistory,
     bookmarks: finalBookmarks,
+    bookmarksUpdatedAt: mergedBookmarksUpdatedAt,
     streak: {
       current: streakCurrent,
       lastActiveDate: lastActiveDate || '',
@@ -237,9 +277,21 @@ export function mergeUserProgress(
     dailyLogs: mergedDailyLogs,
     mockHistory: mergedMockHistory,
     manualMocks: mergedManualMocks,
-    examTarget: local.examTarget || cloud.examTarget,
+    deletedManualMockIds: Array.from(deletedManualIds),
+    examTarget: local.examTarget?.date ? local.examTarget : cloud.examTarget || local.examTarget,
+    mockPassThreshold: local.mockPassThreshold || cloud.mockPassThreshold || 70,
     shuffleOptions: local.shuffleOptions ?? cloud.shuffleOptions ?? true,
+    legacyFields: Object.keys(mergedLegacy).length > 0 ? mergedLegacy : undefined,
   };
+}
+
+function serializeForFirestore(progress: UserProgress): Record<string, unknown> {
+  const { legacyFields, ...core } = progress;
+  const combined = {
+    ...(legacyFields || {}),
+    ...core,
+  };
+  return JSON.parse(JSON.stringify(combined)) as Record<string, unknown>;
 }
 
 export async function fetchProgressFromCloud(userId: string): Promise<UserProgress | null> {
@@ -247,15 +299,15 @@ export async function fetchProgressFromCloud(userId: string): Promise<UserProgre
   if (!db) return null;
   const snapshot = await getDoc(doc(db, 'quiz_users', userId));
   if (!snapshot.exists()) return null;
-  return (snapshot.data()?.progress as UserProgress) || null;
+  const raw = snapshot.data()?.progress;
+  return raw ? normalizeProgress(raw) : null;
 }
 
 export async function saveProgressToCloud(userId: string, progress: UserProgress): Promise<void> {
   const { db } = getFirebaseServices();
   if (!db) return;
-  const sanitized = JSON.parse(JSON.stringify(progress));
   await setDoc(doc(db, 'quiz_users', userId), {
-    progress: sanitized,
+    progress: serializeForFirestore(progress),
     updatedAt: serverTimestamp(),
   });
 }
@@ -269,11 +321,91 @@ export function subscribeToCloudProgress(
   return onSnapshot(
     doc(db, 'quiz_users', userId),
     (snapshot) => {
+      if (snapshot.metadata.hasPendingWrites) return;
       if (snapshot.exists()) {
-        const data = snapshot.data();
-        if (data?.progress) onUpdate(data.progress as UserProgress);
+        const raw = snapshot.data()?.progress;
+        if (raw) onUpdate(normalizeProgress(raw));
       }
     },
     (err) => console.warn('Realtime progress sync error:', err)
   );
+}
+
+// ── Sync Buffer & Retry Queue ────────────────────────────
+let syncStatus: SyncStatusInfo = { state: 'idle', pendingCount: 0 };
+const syncListeners = new Set<(info: SyncStatusInfo) => void>();
+let pendingWrite: { userId: string; progress: UserProgress } | null = null;
+let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let failureStreak = 0;
+
+function updateSyncStatus(patch: Partial<SyncStatusInfo>) {
+  syncStatus = { ...syncStatus, ...patch };
+  for (const fn of syncListeners) fn(syncStatus);
+}
+
+export function getSyncStatus(): SyncStatusInfo {
+  return syncStatus;
+}
+
+export function subscribeSyncStatus(listener: (info: SyncStatusInfo) => void): () => void {
+  syncListeners.add(listener);
+  listener(syncStatus);
+  return () => syncListeners.delete(listener);
+}
+
+export function setSyncStateDirect(patch: Partial<SyncStatusInfo>) {
+  updateSyncStatus(patch);
+}
+
+export async function flushCloudSync(): Promise<boolean> {
+  if (!pendingWrite) return true;
+  const target = pendingWrite;
+  updateSyncStatus({ state: 'syncing' });
+  try {
+    await saveProgressToCloud(target.userId, target.progress);
+    if (pendingWrite === target) pendingWrite = null;
+    failureStreak = 0;
+    updateSyncStatus({
+      state: pendingWrite ? 'pending' : 'synced',
+      pendingCount: pendingWrite ? 1 : 0,
+      lastSyncedAt: new Date().toISOString(),
+      lastError: undefined,
+    });
+    return true;
+  } catch (err) {
+    failureStreak += 1;
+    const msg = err instanceof Error ? err.message : 'クラウド同期に失敗しました';
+    updateSyncStatus({
+      state: failureStreak >= 3 ? 'error' : 'pending',
+      pendingCount: 1,
+      lastError: msg,
+    });
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      void flushCloudSync();
+    }, 20_000);
+    return false;
+  }
+}
+
+export function scheduleCloudSync(userId: string, progress: UserProgress): void {
+  pendingWrite = { userId, progress };
+  updateSyncStatus({ state: 'syncing', pendingCount: 1 });
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    void flushCloudSync();
+  }, 600);
+}
+
+export async function forceOverwriteCloud(userId: string, progress: UserProgress): Promise<void> {
+  pendingWrite = { userId, progress };
+  if (debounceTimer) clearTimeout(debounceTimer);
+  await flushCloudSync();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    if (pendingWrite) void flushCloudSync();
+  });
 }

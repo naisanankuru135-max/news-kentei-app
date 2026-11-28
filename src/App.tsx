@@ -1,26 +1,38 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { Moon, Sun } from 'lucide-react';
-import { ALL_QUIZZES } from './data/quizzes';
+import {
+  buildFactMap,
+  buildQuizMap,
+  findQuizByParam,
+  loadAllFacts,
+  loadAllQuizzes,
+  loadCategoryQuizzes,
+} from './data/dataLoader';
 import {
   ExamTarget,
+  FactItem,
   ManualMockRecord,
   MockHistoryRecord,
   OptionKey,
   QuizMode,
   QuizQuestion,
   ResumeSession,
+  SyncStatusInfo,
   UserProgress,
 } from './types/app';
 import { getDailyThirtyQuizzes, getMockTestQuizzes, shuffleWithSeed } from './utils/prng';
 import {
-  addMockHistory,
+  cleanOrphanProgress,
   clearActiveSession,
+  commitAnswerAndSession,
+  commitMockTestCompletion,
   deleteManualMock,
+  getDefaultProgress,
   getTodayString,
   loadProgress,
   loadThemePreference,
-  recordAnswer,
+  resetSpacedRepetition,
   saveActiveSession,
   saveProgress,
   saveThemePreference,
@@ -29,15 +41,23 @@ import {
 } from './utils/storage';
 import {
   fetchProgressFromCloud,
+  flushCloudSync,
+  forceOverwriteCloud,
+  getSyncStatus,
   mergeUserProgress,
   onAuthStatusChange,
   saveProgressToCloud,
+  scheduleCloudSync,
+  setSyncStateDirect,
+  subscribeSyncStatus,
   subscribeToCloudProgress,
 } from './services/firebaseSync';
 import { OverviewView } from './components/OverviewView';
 import { QuizView } from './components/QuizView';
 import { ReferenceView } from './components/ReferenceView';
 import { SettingsView } from './components/SettingsView';
+import { QuizPermalinkView } from './components/QuizPermalinkView';
+import { LegalPageType, LegalView } from './components/LegalView';
 
 type AppTab = 'overview' | 'quiz' | 'reference' | 'settings';
 
@@ -50,46 +70,84 @@ const TABS: Array<{ id: AppTab; label: string }> = [
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<AppTab>('overview');
+  const [legalPage, setLegalPage] = useState<LegalPageType | null>(null);
   const [progress, setProgress] = useState<UserProgress>(() => loadProgress());
+  const progressRef = useRef<UserProgress>(progress);
+  progressRef.current = progress;
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
   const [user, setUser] = useState<User | null>(null);
-  const [syncStatus, setSyncStatus] = useState<string>('ローカル保存');
+  const [syncInfo, setSyncInfo] = useState<SyncStatusInfo>(() => getSyncStatus());
   const [highlightedFactId, setHighlightedFactId] = useState<string | null>(null);
-  const syncTimerRef = useRef<number | null>(null);
+  const [quizPaused, setQuizPaused] = useState<boolean>(false);
+  const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
+
+  const [quizzes, setQuizzes] = useState<QuizQuestion[]>([]);
+  const [facts, setFacts] = useState<FactItem[]>([]);
+  const [quizzesLoading, setQuizzesLoading] = useState<boolean>(true);
+  const [factsLoading, setFactsLoading] = useState<boolean>(true);
+  const [permalinkParam, setPermalinkParam] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('q') || params.get('quizId');
+  });
+
+  const quizMap = useMemo(() => buildQuizMap(quizzes), [quizzes]);
+  const factMap = useMemo(() => buildFactMap(facts), [facts]);
+
+  const permalinkTarget = useMemo(() => {
+    if (!permalinkParam || quizzes.length === 0) return null;
+    return findQuizByParam(quizzes, permalinkParam);
+  }, [permalinkParam, quizzes]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     saveThemePreference(theme);
   }, [theme]);
 
-  const queueCloudSave = useCallback(
-    (nextProgress: UserProgress, currentUser: User | null) => {
-      if (!currentUser) return;
-      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-      setSyncStatus('同期中...');
-      syncTimerRef.current = window.setTimeout(async () => {
-        try {
-          await saveProgressToCloud(currentUser.uid, nextProgress);
-          setSyncStatus('同期済み');
-        } catch {
-          setSyncStatus('同期保留（オフライン）');
-        }
-      }, 600);
-    },
-    []
-  );
+  useEffect(() => {
+    return subscribeSyncStatus(setSyncInfo);
+  }, []);
 
-  const applyProgress = useCallback(
-    (next: UserProgress) => {
-      saveProgress(next);
-      setProgress(next);
-      queueCloudSave(next, user);
-    },
-    [user, queueCloudSave]
-  );
+  // バックグラウンドでクイズ・論点データを遅延取得
+  useEffect(() => {
+    let active = true;
+    loadAllQuizzes()
+      .then((list) => {
+        if (!active) return;
+        setQuizzes(list);
+        setQuizzesLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setQuizzesLoading(false);
+        setNoticeBanner(err instanceof Error ? err.message : '問題データの読み込みに失敗しました');
+      });
+
+    loadAllFacts()
+      .then((list) => {
+        if (!active) return;
+        setFacts(list);
+        setFactsLoading(false);
+      })
+      .catch(() => {
+        if (active) setFactsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
-    const validIds = ALL_QUIZZES.map((q) => q.id);
+    if (!noticeBanner) return;
+    const t = setTimeout(() => setNoticeBanner(null), 5000);
+    return () => clearTimeout(t);
+  }, [noticeBanner]);
+
+  const validIdsRef = useRef<string[] | undefined>(undefined);
+  validIdsRef.current = quizzes.length > 0 ? quizzes.map((q) => q.id) : undefined;
+
+  useEffect(() => {
     let unsubCloud: (() => void) | null = null;
     const unsubAuth = onAuthStatusChange(async (u) => {
       setUser(u);
@@ -98,30 +156,40 @@ export const App: React.FC = () => {
         unsubCloud = null;
       }
       if (!u) {
-        setSyncStatus('ローカル保存');
+        setSyncStateDirect({ state: 'idle', pendingCount: 0, lastError: undefined });
         return;
       }
-      setSyncStatus('同期確認中...');
+      setSyncStateDirect({ state: 'syncing' });
       try {
         const cloud = await fetchProgressFromCloud(u.uid);
         const local = loadProgress();
         if (cloud) {
-          const merged = mergeUserProgress(local, cloud, validIds);
+          const merged = mergeUserProgress(local, cloud, validIdsRef.current);
           saveProgress(merged);
           setProgress(merged);
           await saveProgressToCloud(u.uid, merged);
         } else {
           await saveProgressToCloud(u.uid, local);
         }
-        setSyncStatus('同期済み');
-        unsubCloud = subscribeToCloudProgress(u.uid, (cloudNext) => {
-          const merged = mergeUserProgress(loadProgress(), cloudNext, validIds);
-          saveProgress(merged);
-          setProgress(merged);
-          setSyncStatus('同期済み');
+        setSyncStateDirect({
+          state: 'synced',
+          pendingCount: 0,
+          lastSyncedAt: new Date().toISOString(),
+          lastError: undefined,
         });
-      } catch {
-        setSyncStatus('同期エラー');
+        unsubCloud = subscribeToCloudProgress(u.uid, (cloudNext) => {
+          setProgress((prev) => {
+            const merged = mergeUserProgress(prev, cloudNext, validIdsRef.current);
+            saveProgress(merged);
+            return merged;
+          });
+          setSyncStateDirect({ state: 'synced', pendingCount: 0 });
+        });
+      } catch (err) {
+        setSyncStateDirect({
+          state: 'error',
+          lastError: err instanceof Error ? err.message : '初回同期に失敗しました',
+        });
       }
     });
     return () => {
@@ -130,32 +198,84 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  const syncAfterUpdate = useCallback(
+    (next: UserProgress, currentUser: User | null) => {
+      if (currentUser) scheduleCloudSync(currentUser.uid, next);
+    },
+    []
+  );
+
+  const applyProgress = useCallback(
+    (next: UserProgress) => {
+      saveProgress(next);
+      setProgress(next);
+      syncAfterUpdate(next, user);
+    },
+    [user, syncAfterUpdate]
+  );
+
   const handleForceSync = async () => {
     if (!user) return;
-    setSyncStatus('同期中...');
-    const validIds = ALL_QUIZZES.map((q) => q.id);
-    const cloud = await fetchProgressFromCloud(user.uid);
-    const local = loadProgress();
-    const merged = cloud ? mergeUserProgress(local, cloud, validIds) : local;
-    saveProgress(merged);
-    setProgress(merged);
-    await saveProgressToCloud(user.uid, merged);
-    setSyncStatus('同期済み');
+    await flushCloudSync();
+    setSyncStateDirect({ state: 'syncing' });
+    try {
+      const cloud = await fetchProgressFromCloud(user.uid);
+      const local = loadProgress();
+      const merged = cloud ? mergeUserProgress(local, cloud, validIdsRef.current) : local;
+      saveProgress(merged);
+      setProgress(merged);
+      await forceOverwriteCloud(user.uid, merged);
+    } catch (err) {
+      setSyncStateDirect({
+        state: 'error',
+        lastError: err instanceof Error ? err.message : '同期に失敗しました',
+      });
+    }
   };
 
-  const buildSessionForMode = (mode: QuizMode, category?: string): ResumeSession | null => {
+  const handleResetProgress = async () => {
+    const def = getDefaultProgress();
+    saveProgress(def);
+    setProgress(def);
+    setQuizPaused(false);
+    if (user) {
+      await forceOverwriteCloud(user.uid, def);
+    }
+    setNoticeBanner('学習記録を初期化しました。');
+  };
+
+  const ensureQuizzesLoaded = async (category?: string): Promise<QuizQuestion[]> => {
+    if (quizzes.length > 0) return quizzes;
+    if (category) {
+      const catList = await loadCategoryQuizzes(category);
+      const full = await loadAllQuizzes();
+      setQuizzes(full);
+      setQuizzesLoading(false);
+      return catList.length > 0 ? full : catList;
+    }
+    const full = await loadAllQuizzes();
+    setQuizzes(full);
+    setQuizzesLoading(false);
+    return full;
+  };
+
+  const startQuizMode = async (mode: QuizMode, category?: string, maxCount?: number) => {
+    const pool = await ensureQuizzesLoaded(category);
     const today = getTodayString();
     let list: QuizQuestion[] = [];
+
     if (mode === 'daily30') {
-      list = getDailyThirtyQuizzes(ALL_QUIZZES, today, progress);
+      list = getDailyThirtyQuizzes(pool, today, progress);
     } else if (mode === 'unattempted') {
-      const unattempted = ALL_QUIZZES.filter((q) => !progress.history?.[q.id]);
-      list = shuffleWithSeed(unattempted, Date.now()).slice(0, 30);
+      const unattempted = pool.filter((q) => !progress.history?.[q.id]);
+      list = shuffleWithSeed(unattempted, Date.now());
+      if (maxCount && maxCount > 0) list = list.slice(0, maxCount);
     } else if (mode === 'reviewWeak') {
-      const weak = ALL_QUIZZES.filter(
+      const weak = pool.filter(
         (q) => progress.history?.[q.id] && !progress.history[q.id].isFullyCorrect
       );
       list = shuffleWithSeed(weak, Date.now());
+      if (maxCount && maxCount > 0) list = list.slice(0, maxCount);
     } else if (mode === 'spacedRepetition') {
       const dueIds = new Set(
         Object.values(progress.spacedRepetition || {})
@@ -163,103 +283,160 @@ export const App: React.FC = () => {
           .map((i) => i.quizId)
       );
       list = shuffleWithSeed(
-        ALL_QUIZZES.filter((q) => dueIds.has(q.id)),
+        pool.filter((q) => dueIds.has(q.id)),
         Date.now()
       );
+      if (maxCount && maxCount > 0) list = list.slice(0, maxCount);
     } else if (mode === 'bookmark') {
       const bm = new Set(progress.bookmarks || []);
-      list = ALL_QUIZZES.filter((q) => bm.has(q.id));
+      list = pool.filter((q) => bm.has(q.id));
+      if (maxCount && maxCount > 0) list = list.slice(0, maxCount);
     } else if (mode === 'category' && category) {
       list = shuffleWithSeed(
-        ALL_QUIZZES.filter((q) => q.category === category),
+        pool.filter((q) => q.category === category),
         Date.now()
       );
+      if (maxCount && maxCount > 0) list = list.slice(0, maxCount);
     } else if (mode === 'mockTest') {
-      list = getMockTestQuizzes(ALL_QUIZZES);
+      list = getMockTestQuizzes(pool);
     }
 
-    if (list.length === 0) return null;
+    if (list.length === 0) {
+      setNoticeBanner('該当する問題がありません。別のモードをお試しください。');
+      return;
+    }
+
     const duration = 50 * 60;
-    return {
+    const nowIso = new Date().toISOString();
+    const nextSession: ResumeSession = {
       mode,
       category,
       quizIds: list.map((q) => q.id),
       currentIndex: 0,
       answers: {},
-      timestamp: new Date().toISOString(),
+      timestamp: nowIso,
+      startedAt: nowIso,
+      shuffleSeed: Date.now() % 1_000_000,
       mockDeadline: mode === 'mockTest' ? Date.now() + duration * 1000 : undefined,
       mockDurationSeconds: mode === 'mockTest' ? duration : undefined,
     };
-  };
 
-  const startQuizMode = (mode: QuizMode, category?: string) => {
-    const nextSession = buildSessionForMode(mode, category);
-    if (!nextSession) {
-      window.alert('該当する問題がありません。別のモードをお試しください。');
-      return;
-    }
-    const nextProgress = saveActiveSession(nextSession, progress);
-    setProgress(nextProgress);
-    queueCloudSave(nextProgress, user);
+    setProgress((prev) => {
+      const next = saveActiveSession(nextSession, prev);
+      syncAfterUpdate(next, user);
+      return next;
+    });
+    setQuizPaused(false);
     setTab('quiz');
   };
 
-  const startSpecificQuizzes = (quizIds: string[], label: string) => {
+  const handleStartQuickTrial = async () => {
+    await startQuizMode('unattempted', undefined, 5);
+  };
+
+  const startSpecificQuizzes = (quizIds: string[], label: string, mode: QuizMode = 'dictionarySearch') => {
     if (quizIds.length === 0) return;
+    const nowIso = new Date().toISOString();
     const nextSession: ResumeSession = {
-      mode: 'dictionarySearch',
+      mode,
       category: label,
       quizIds,
       currentIndex: 0,
       answers: {},
-      timestamp: new Date().toISOString(),
+      timestamp: nowIso,
+      startedAt: nowIso,
+      shuffleSeed: Date.now() % 1_000_000,
     };
-    const nextProgress = saveActiveSession(nextSession, progress);
-    setProgress(nextProgress);
-    queueCloudSave(nextProgress, user);
+    setProgress((prev) => {
+      const next = saveActiveSession(nextSession, prev);
+      syncAfterUpdate(next, user);
+      return next;
+    });
+    setQuizPaused(false);
     setTab('quiz');
   };
 
-  const handleRecordAnswer = (quiz: QuizQuestion, userAnswers: OptionKey[], mode: QuizMode) => {
-    const next = recordAnswer(quiz.id, quiz.category, userAnswers, quiz.correctAnswers, mode, progress);
-    setProgress(next);
-    queueCloudSave(next, user);
+  const handleCommitAnswer = (
+    quiz: QuizQuestion,
+    userAnswers: OptionKey[],
+    updatedSession: ResumeSession,
+    mode: QuizMode,
+    isRetry: boolean
+  ) => {
+    setProgress((prev) => {
+      const next = commitAnswerAndSession(prev, quiz, userAnswers, updatedSession, mode, {
+        isRetry,
+      });
+      syncAfterUpdate(next, user);
+      return next;
+    });
   };
 
   const handleUpdateSession = (nextSession: ResumeSession) => {
-    const next = saveActiveSession(nextSession, progress);
-    setProgress(next);
-    queueCloudSave(next, user);
+    setProgress((prev) => {
+      const next = saveActiveSession(nextSession, prev);
+      syncAfterUpdate(next, user);
+      return next;
+    });
   };
 
-  const handleExitSession = () => {
-    const next = clearActiveSession(progress);
-    setProgress(next);
-    queueCloudSave(next, user);
+  const handleDiscardSession = () => {
+    setQuizPaused(false);
+    setProgress((prev) => {
+      const next = clearActiveSession(prev);
+      syncAfterUpdate(next, user);
+      return next;
+    });
   };
 
-  const handleCompleteMock = (record: MockHistoryRecord) => {
-    let next = addMockHistory(record, progress);
-    next = clearActiveSession(next);
-    setProgress(next);
-    queueCloudSave(next, user);
+  const handleCompleteMock = (session: ResumeSession): MockHistoryRecord => {
+    const res = commitMockTestCompletion(
+      progressRef.current,
+      session,
+      quizMap,
+      progressRef.current.mockPassThreshold || 70
+    );
+    progressRef.current = res.progress;
+    setProgress(res.progress);
+    syncAfterUpdate(res.progress, user);
+    setQuizPaused(false);
+    return res.record;
   };
 
   const handleUpsertManualMock = (record: ManualMockRecord) => {
-    const next = upsertManualMock(record, progress);
-    setProgress(next);
-    queueCloudSave(next, user);
+    setProgress((prev) => {
+      const next = upsertManualMock(record, prev);
+      syncAfterUpdate(next, user);
+      return next;
+    });
   };
 
   const handleDeleteManualMock = (id: string) => {
-    const next = deleteManualMock(id, progress);
-    setProgress(next);
-    queueCloudSave(next, user);
+    setProgress((prev) => {
+      const next = deleteManualMock(id, prev);
+      syncAfterUpdate(next, user);
+      return next;
+    });
   };
 
   const handleUpdateExamTarget = (examTarget: ExamTarget) => {
-    applyProgress({ ...progress, examTarget });
+    setProgress((prev) => {
+      const next = { ...prev, examTarget };
+      saveProgress(next);
+      syncAfterUpdate(next, user);
+      return next;
+    });
   };
+
+  const headerSyncLabel = !user
+    ? 'ローカル保存'
+    : syncInfo.state === 'syncing'
+      ? '同期中...'
+      : syncInfo.state === 'pending'
+        ? `未送信 ${syncInfo.pendingCount}件`
+        : syncInfo.state === 'error'
+          ? '同期保留'
+          : '同期済み';
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg)] text-[var(--text)]">
@@ -267,15 +444,22 @@ export const App: React.FC = () => {
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
           <div className="flex items-baseline gap-3">
-            <h1 className="font-serif-jp text-lg sm:text-xl font-bold tracking-tight">
+            <button
+              type="button"
+              onClick={() => {
+                setLegalPage(null);
+                setTab('overview');
+              }}
+              className="font-serif-jp text-lg sm:text-xl font-bold tracking-tight text-left cursor-pointer"
+            >
               ニュース検定 総合学習帳
-            </h1>
+            </button>
             <span className="hidden sm:inline text-xs text-[var(--dim)]">
               演習・論点辞書・模試記録
             </span>
           </div>
           <div className="flex items-center gap-3">
-            <span className="text-xs text-[var(--dim)]">{syncStatus}</span>
+            <span className="text-xs text-[var(--dim)]">{headerSyncLabel}</span>
             <button
               type="button"
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
@@ -289,84 +473,200 @@ export const App: React.FC = () => {
         </div>
 
         {/* タブナビゲーション */}
-        <nav className="max-w-5xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto border-t border-[var(--border)]">
-          {TABS.map((t) => {
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`px-3.5 py-2.5 text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-                  active
-                    ? 'border-[var(--accent)] text-[var(--text)] font-bold'
-                    : 'border-transparent text-[var(--dim)] hover:text-[var(--text)]'
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </nav>
+        {!permalinkTarget && !legalPage && (
+          <nav className="max-w-5xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto border-t border-[var(--border)]">
+            {TABS.map((t) => {
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`px-3.5 py-2.5 text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[var(--accent)] text-[var(--text)] font-bold'
+                      : 'border-transparent text-[var(--dim)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </header>
 
       {/* メインコンテンツ */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
-        {tab === 'overview' && (
-          <OverviewView
-            progress={progress}
-            onStartQuiz={startQuizMode}
-            onResumeSession={() => setTab('quiz')}
-            onDiscardSession={handleExitSession}
-            onUpsertManualMock={handleUpsertManualMock}
-            onDeleteManualMock={handleDeleteManualMock}
-            onUpdateExamTarget={handleUpdateExamTarget}
-          />
+        {noticeBanner && (
+          <div className="mb-5 px-4 py-2.5 border border-[var(--border-strong)] bg-[var(--surface)] rounded-[4px] text-xs flex items-center justify-between gap-2">
+            <span>{noticeBanner}</span>
+            <button
+              type="button"
+              onClick={() => setNoticeBanner(null)}
+              className="text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+            >
+              閉じる
+            </button>
+          </div>
         )}
 
-        {tab === 'quiz' && (
-          <QuizView
-            progress={progress}
-            session={progress.activeSession}
-            onStartMode={startQuizMode}
-            onUpdateSession={handleUpdateSession}
-            onRecordAnswer={handleRecordAnswer}
-            onToggleBookmark={(id) => {
-              const next = toggleQuizBookmark(id, progress);
-              setProgress(next);
-              queueCloudSave(next, user);
+        {legalPage ? (
+          <LegalView
+            page={legalPage}
+            onSelectPage={setLegalPage}
+            onClose={() => setLegalPage(null)}
+          />
+        ) : permalinkParam && quizzesLoading ? (
+          <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-6 text-sm text-[var(--dim)]">
+            問題を読み込んでいます...
+          </div>
+        ) : permalinkTarget ? (
+          <QuizPermalinkView
+            quiz={permalinkTarget.quiz}
+            sequentialNumber={permalinkTarget.sequentialNumber}
+            categoryNumber={permalinkTarget.categoryNumber}
+            factMap={factMap}
+            onGoHome={() => {
+              const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+              window.history.pushState({}, '', cleanUrl);
+              setPermalinkParam(null);
+              setTab('overview');
             }}
-            onCompleteMock={handleCompleteMock}
-            onExitSession={handleExitSession}
             onJumpToFact={(fid) => {
+              const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+              window.history.pushState({}, '', cleanUrl);
+              setPermalinkParam(null);
               setHighlightedFactId(fid);
               setTab('reference');
             }}
           />
-        )}
+        ) : (
+          <>
+            {tab === 'overview' && (
+              <OverviewView
+                progress={progress}
+                onStartQuiz={(m, c, max) => void startQuizMode(m, c, max)}
+                onStartQuickTrial={() => void handleStartQuickTrial()}
+                onResumeSession={() => {
+                  setQuizPaused(false);
+                  setTab('quiz');
+                }}
+                onDiscardSession={handleDiscardSession}
+                onUpsertManualMock={handleUpsertManualMock}
+                onDeleteManualMock={handleDeleteManualMock}
+                onUpdateExamTarget={handleUpdateExamTarget}
+              />
+            )}
 
-        {tab === 'reference' && (
-          <ReferenceView
-            progress={progress}
-            highlightedFactId={highlightedFactId}
-            onClearHighlight={() => setHighlightedFactId(null)}
-            onPracticeQuizzes={startSpecificQuizzes}
-          />
-        )}
+            {tab === 'quiz' && (
+              <QuizView
+                progress={progress}
+                quizzes={quizzes}
+                quizMap={quizMap}
+                factMap={factMap}
+                quizzesLoading={quizzesLoading}
+                session={progress.activeSession}
+                paused={quizPaused}
+                onStartMode={(m, c, max) => void startQuizMode(m, c, max)}
+                onResumePaused={() => setQuizPaused(false)}
+                onPauseSession={() => setQuizPaused(true)}
+                onDiscardSession={handleDiscardSession}
+                onCommitAnswer={handleCommitAnswer}
+                onUpdateSession={handleUpdateSession}
+                onToggleBookmark={(id) => {
+                  setProgress((prev) => {
+                    const next = toggleQuizBookmark(id, prev);
+                    syncAfterUpdate(next, user);
+                    return next;
+                  });
+                }}
+                onCompleteMock={handleCompleteMock}
+                onJumpToFact={(fid) => {
+                  setHighlightedFactId(fid);
+                  setTab('reference');
+                }}
+              />
+            )}
 
-        {tab === 'settings' && (
-          <SettingsView
-            user={user}
-            syncStatus={syncStatus}
-            progress={progress}
-            theme={theme}
-            onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            onUpdateProgress={applyProgress}
-            onForceSync={handleForceSync}
-          />
+            {tab === 'reference' && (
+              <ReferenceView
+                progress={progress}
+                quizzes={quizzes}
+                quizMap={quizMap}
+                facts={facts}
+                loading={quizzesLoading || factsLoading}
+                highlightedFactId={highlightedFactId}
+                onClearHighlight={() => setHighlightedFactId(null)}
+                onPracticeQuizzes={startSpecificQuizzes}
+                onResetQuizProgress={(qid) => {
+                  setProgress((prev) => {
+                    const next = resetSpacedRepetition(qid, prev);
+                    syncAfterUpdate(next, user);
+                    return next;
+                  });
+                }}
+                onCleanOrphanData={() => {
+                  const ids = quizzes.map((q) => q.id);
+                  if (ids.length === 0) return 0;
+                  const res = cleanOrphanProgress(ids, progressRef.current);
+                  if (res.cleanedCount > 0) {
+                    progressRef.current = res.progress;
+                    setProgress(res.progress);
+                    syncAfterUpdate(res.progress, user);
+                  }
+                  return res.cleanedCount;
+                }}
+              />
+            )}
+
+            {tab === 'settings' && (
+              <SettingsView
+                user={user}
+                syncInfo={syncInfo}
+                progress={progress}
+                theme={theme}
+                onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                onUpdateProgress={applyProgress}
+                onForceSync={handleForceSync}
+                onResetProgress={handleResetProgress}
+              />
+            )}
+          </>
         )}
       </main>
+
+      {/* フッター */}
+      <footer className="border-t border-[var(--border)] bg-[var(--surface)] mt-8">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--dim)]">
+          <span>ニュース検定 総合学習帳（個人制作・非公式学習ツール）</span>
+          <div className="flex flex-wrap gap-4">
+            <button
+              type="button"
+              onClick={() => setLegalPage('about')}
+              className="hover:text-[var(--text)] hover:underline cursor-pointer"
+            >
+              このサイトについて
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalPage('privacy')}
+              className="hover:text-[var(--text)] hover:underline cursor-pointer"
+            >
+              プライバシーポリシー
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalPage('disclaimer')}
+              className="hover:text-[var(--text)] hover:underline cursor-pointer"
+            >
+              免責事項・利用規約
+            </button>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };
+
 export default App;

@@ -1,48 +1,189 @@
-import React, { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
-import { ALL_FACT_CATEGORIES, ALL_FACTS } from '../data/facts';
-import { ALL_CATEGORIES, ALL_QUIZZES } from '../data/quizzes';
-import { UserProgress } from '../types/app';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, RotateCcw, Search } from 'lucide-react';
+import { ALL_CATEGORIES, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
+import { FactItem, QuizMode, QuizQuestion, SpacedRepetitionItem, UserProgress } from '../types/app';
 import { addDays, getTodayString } from '../utils/storage';
+import { AdSlot } from './AdSlot';
+
+type StageFilter =
+  | 'all'
+  | 'unattempted'
+  | 'wrong'
+  | 'reviewing'
+  | 'stage1'
+  | 'stage2'
+  | 'stage3'
+  | 'stage4'
+  | 'stage5'
+  | 'completed'
+  | 'bookmarked';
+
+const STAGE_FILTER_OPTIONS: Array<{ id: StageFilter; label: string }> = [
+  { id: 'all', label: 'すべて' },
+  { id: 'unattempted', label: '未学習' },
+  { id: 'wrong', label: '誤答あり' },
+  { id: 'reviewing', label: '復習中(全)' },
+  { id: 'stage1', label: 'Stage1(1日)' },
+  { id: 'stage2', label: 'Stage2(3日)' },
+  { id: 'stage3', label: 'Stage3(1週)' },
+  { id: 'stage4', label: 'Stage4(2週)' },
+  { id: 'stage5', label: 'Stage5(1月)' },
+  { id: 'completed', label: '完全習得' },
+  { id: 'bookmarked', label: 'ブックマーク' },
+];
+
+const STAGE_META: Array<{
+  key: 'stage1' | 'stage2' | 'stage3' | 'stage4' | 'stage5' | 'completed';
+  stageVal: 1 | 2 | 3 | 4 | 5 | 'completed';
+  label: string;
+}> = [
+  { key: 'stage1', stageVal: 1, label: 'Stage 1（1日後）' },
+  { key: 'stage2', stageVal: 2, label: 'Stage 2（3日後）' },
+  { key: 'stage3', stageVal: 3, label: 'Stage 3（1週間後）' },
+  { key: 'stage4', stageVal: 4, label: 'Stage 4（2週間後）' },
+  { key: 'stage5', stageVal: 5, label: 'Stage 5（1ヶ月後）' },
+  { key: 'completed', stageVal: 'completed', label: '完全習得' },
+];
 
 interface ReferenceViewProps {
   progress: UserProgress;
+  quizzes: QuizQuestion[];
+  quizMap: Map<string, QuizQuestion>;
+  facts: FactItem[];
+  loading: boolean;
   highlightedFactId: string | null;
   onClearHighlight: () => void;
-  onPracticeQuizzes: (quizIds: string[], label: string) => void;
+  onPracticeQuizzes: (quizIds: string[], label: string, mode?: QuizMode) => void;
+  onResetQuizProgress: (quizId: string) => void;
+  onCleanOrphanData: () => number;
+}
+
+function highlightMatch(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+  return parts.map((part, idx) =>
+    part.toLowerCase() === q.toLowerCase() ? (
+      <mark key={idx} className="bg-[var(--accent-soft)] text-[var(--accent)] px-0.5 font-bold">
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
+}
+
+function formatShortDate(iso: string): string {
+  if (!iso) return '';
+  const parts = iso.split('-');
+  if (parts.length === 3) return `${Number(parts[1])}/${Number(parts[2])}`;
+  return iso;
 }
 
 export const ReferenceView: React.FC<ReferenceViewProps> = ({
   progress,
+  quizzes,
+  quizMap,
+  facts,
+  loading,
   highlightedFactId,
   onClearHighlight,
   onPracticeQuizzes,
+  onResetQuizProgress,
+  onCleanOrphanData,
 }) => {
-  const [subTab, setSubTab] = useState<'dictionary' | 'analytics'>('dictionary');
+  const today = getTodayString();
+  const [subTab, setSubTab] = useState<'dictionary' | 'review' | 'analytics'>('dictionary');
+  const [searchMode, setSearchMode] = useState<'facts' | 'quizzes'>('facts');
   const [categoryFilter, setCategoryFilter] = useState<string>('すべて');
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(50);
 
+  const [expandedStage, setExpandedStage] = useState<string | null>('stage1');
+  const [selectedHistoryDate, setSelectedHistoryDate] = useState<string>(today);
+  const [cleanedMsg, setCleanedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (highlightedFactId) {
+      setSubTab('dictionary');
+      setSearchMode('facts');
+    }
+  }, [highlightedFactId]);
+
+  const bookmarkSet = useMemo(() => new Set(progress.bookmarks || []), [progress.bookmarks]);
+
   const factToQuizzes = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const q of ALL_QUIZZES) {
+    const map = new Map<string, QuizQuestion[]>();
+    for (const q of quizzes) {
       for (const fid of q.coveredFactIds || []) {
         const list = map.get(fid) || [];
-        list.push(q.id);
+        list.push(q);
         map.set(fid, list);
       }
     }
     return map;
-  }, []);
+  }, [quizzes]);
+
+  const matchesStageForQuiz = (qId: string, filter: StageFilter): boolean => {
+    if (filter === 'all') return true;
+    const hist = progress.history?.[qId];
+    const sr = progress.spacedRepetition?.[qId];
+    if (filter === 'unattempted') return !hist && !sr;
+    if (filter === 'wrong') return Boolean(hist && !hist.isFullyCorrect);
+    if (filter === 'bookmarked') return bookmarkSet.has(qId);
+    if (filter === 'completed') return sr?.currentStage === 'completed';
+    if (filter === 'reviewing') return Boolean(sr && sr.currentStage !== 'completed');
+    if (filter === 'stage1') return sr?.currentStage === 1;
+    if (filter === 'stage2') return sr?.currentStage === 2;
+    if (filter === 'stage3') return sr?.currentStage === 3;
+    if (filter === 'stage4') return sr?.currentStage === 4;
+    if (filter === 'stage5') return sr?.currentStage === 5;
+    return true;
+  };
+
+  const getQuizStageBadge = (qId: string): { label: string; tone: 'neutral' | 'ok' | 'accent' | 'info' } => {
+    const hist = progress.history?.[qId];
+    const sr = progress.spacedRepetition?.[qId];
+    if (sr?.currentStage === 'completed') return { label: '完全習得', tone: 'ok' };
+    if (hist && !hist.isFullyCorrect) {
+      return {
+        label: sr ? `要復習・Stage${sr.currentStage}` : '誤答あり',
+        tone: 'accent',
+      };
+    }
+    if (sr && typeof sr.currentStage === 'number') {
+      const due = sr.nextReviewDate && sr.nextReviewDate <= today;
+      return {
+        label: due
+          ? `Stage${sr.currentStage}・復習期日`
+          : `Stage${sr.currentStage}・次回${formatShortDate(sr.nextReviewDate)}`,
+        tone: due ? 'accent' : 'info',
+      };
+    }
+    if (hist) return { label: '解答済', tone: 'info' };
+    return { label: '未学習', tone: 'neutral' };
+  };
 
   const filteredFacts = useMemo(() => {
     if (highlightedFactId) {
-      const target = ALL_FACTS.filter((f) => f.id === highlightedFactId);
+      const target = facts.filter((f) => f.id === highlightedFactId);
       if (target.length > 0) return target;
     }
     const q = search.trim().toLowerCase();
-    return ALL_FACTS.filter((f) => {
+    return facts.filter((f) => {
       if (categoryFilter !== 'すべて' && f.category !== categoryFilter) return false;
+      if (stageFilter !== 'all') {
+        const related = factToQuizzes.get(f.id) || [];
+        if (stageFilter === 'unattempted') {
+          if (related.length > 0 && !related.every((rq) => matchesStageForQuiz(rq.id, 'unattempted'))) {
+            return false;
+          }
+        } else if (!related.some((rq) => matchesStageForQuiz(rq.id, stageFilter))) {
+          return false;
+        }
+      }
       if (!q) return true;
       return (
         f.factText.toLowerCase().includes(q) ||
@@ -50,10 +191,63 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
         f.section.toLowerCase().includes(q)
       );
     });
-  }, [highlightedFactId, categoryFilter, search]);
+  }, [highlightedFactId, facts, categoryFilter, stageFilter, search, factToQuizzes, progress, bookmarkSet]);
 
+  const filteredQuizzes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return quizzes.filter((item) => {
+      if (categoryFilter !== 'すべて' && item.category !== categoryFilter) return false;
+      if (!matchesStageForQuiz(item.id, stageFilter)) return false;
+      if (!q) return true;
+      return (
+        item.question.toLowerCase().includes(q) ||
+        item.sourceSection.toLowerCase().includes(q) ||
+        item.explanations.overall.toLowerCase().includes(q) ||
+        item.options.some((o) => o.text.toLowerCase().includes(q))
+      );
+    });
+  }, [quizzes, categoryFilter, stageFilter, search, progress, bookmarkSet]);
+
+  const bulkQuizIds = useMemo(() => {
+    if (searchMode === 'quizzes') {
+      return filteredQuizzes.map((q) => q.id);
+    }
+    const set = new Set<string>();
+    for (const f of filteredFacts) {
+      for (const q of factToQuizzes.get(f.id) || []) {
+        if (stageFilter === 'all' || matchesStageForQuiz(q.id, stageFilter)) {
+          set.add(q.id);
+        }
+      }
+    }
+    return Array.from(set);
+  }, [searchMode, filteredQuizzes, filteredFacts, factToQuizzes, stageFilter, progress, bookmarkSet]);
+
+  // ── 忘却曲線ワークスペース用集計 ────────────────────────
+  const srEntries = useMemo(() => {
+    const raw = Object.values(progress.spacedRepetition || {});
+    const valid: SpacedRepetitionItem[] = [];
+    let orphanCount = 0;
+    for (const item of raw) {
+      if (quizMap.size === 0 || quizMap.has(item.quizId)) valid.push(item);
+      else orphanCount++;
+    }
+    return { valid, orphanCount };
+  }, [progress.spacedRepetition, quizMap]);
+
+  const allDueQuizIds = useMemo(() => {
+    return srEntries.valid
+      .filter((i) => i.currentStage !== 'completed' && i.nextReviewDate && i.nextReviewDate <= today)
+      .sort(
+        (a, b) =>
+          a.nextReviewDate.localeCompare(b.nextReviewDate) ||
+          Number(a.currentStage) - Number(b.currentStage)
+      )
+      .map((i) => i.quizId);
+  }, [srEntries.valid, today]);
+
+  // ── 日別推移＆履歴 ────────────────────────────────────
   const last14Days = useMemo(() => {
-    const today = getTodayString();
     const days: Array<{ date: string; label: string; count: number; correct: number }> = [];
     for (let i = 13; i >= 0; i--) {
       const d = addDays(today, -i);
@@ -73,23 +267,35 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
       });
     }
     return days;
-  }, [progress.dailyLogs]);
+  }, [progress.dailyLogs, today]);
 
   const maxDaily = Math.max(10, ...last14Days.map((d) => d.count));
 
-  const srStages = useMemo(() => {
-    const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, completed: 0 };
-    for (const item of Object.values(progress.spacedRepetition || {})) {
-      if (item.currentStage === 'completed') counts.completed++;
-      else counts[item.currentStage]++;
+  const selectedDayLogs = useMemo(() => {
+    const logs = progress.dailyLogs?.[selectedHistoryDate] || [];
+    const byQuiz = new Map<string, { quizId: string; isFullyCorrect: boolean; category: string }>();
+    for (const l of logs) {
+      if (l.mode === 'mockTest') continue;
+      byQuiz.set(l.quizId, {
+        quizId: l.quizId,
+        isFullyCorrect: l.isFullyCorrect,
+        category: l.category,
+      });
     }
-    return counts;
-  }, [progress.spacedRepetition]);
+    return Array.from(byQuiz.values());
+  }, [progress.dailyLogs, selectedHistoryDate]);
+
+  const toneClass = (tone: 'neutral' | 'ok' | 'accent' | 'info') => {
+    if (tone === 'ok') return 'border-[var(--ok)]/50 text-[var(--ok)] bg-[var(--ok-soft)]/60';
+    if (tone === 'accent') return 'border-[var(--accent)]/50 text-[var(--accent)] bg-[var(--accent-soft)]/60';
+    if (tone === 'info') return 'border-[var(--info)]/40 text-[var(--info)] bg-[var(--info-soft)]/60';
+    return 'border-[var(--border)] text-[var(--dim)] bg-[var(--bg)]';
+  };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setSubTab('dictionary')}
@@ -99,7 +305,18 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                 : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
             }`}
           >
-            公式論点辞書（{ALL_FACTS.length}件）
+            論点・問題検索
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('review')}
+            className={`px-3.5 py-1.5 text-sm font-medium rounded-[4px] border cursor-pointer tabular-nums ${
+              subTab === 'review'
+                ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)]'
+                : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+            }`}
+          >
+            忘却曲線・復習管理（期日 {allDueQuizIds.length}）
           </button>
           <button
             type="button"
@@ -110,33 +327,52 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                 : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
             }`}
           >
-            学習履歴・定着分析
+            学習分析・日別履歴
           </button>
         </div>
       </div>
 
-      {subTab === 'dictionary' ? (
+      {loading && (
+        <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-4 text-sm text-[var(--dim)]">
+          データ（問題・論点辞書）を読み込んでいます...
+        </div>
+      )}
+
+      {subTab === 'dictionary' && (
         <div className="space-y-4">
           <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-4 space-y-3">
+            {/* 論点 / 問題全文 切替 + 検索窓 */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-1.5">
-                {['すべて', ...ALL_FACT_CATEGORIES].map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => {
-                      onClearHighlight();
-                      setCategoryFilter(cat);
-                    }}
-                    className={`px-2.5 py-1 text-xs rounded-[4px] border cursor-pointer ${
-                      categoryFilter === cat && !highlightedFactId
-                        ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)]'
-                        : 'border-[var(--border)] text-[var(--dim)]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
+              <div className="flex gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchMode('facts');
+                    setLimit(50);
+                  }}
+                  className={`px-3 py-1.5 border rounded-[4px] cursor-pointer tabular-nums ${
+                    searchMode === 'facts'
+                      ? 'bg-[var(--accent)] text-white border-[var(--accent)] font-medium'
+                      : 'border-[var(--border)] text-[var(--dim)]'
+                  }`}
+                >
+                  公式論点（{facts.length || TOTAL_FACT_COUNT}件）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearHighlight();
+                    setSearchMode('quizzes');
+                    setLimit(50);
+                  }}
+                  className={`px-3 py-1.5 border rounded-[4px] cursor-pointer tabular-nums ${
+                    searchMode === 'quizzes'
+                      ? 'bg-[var(--accent)] text-white border-[var(--accent)] font-medium'
+                      : 'border-[var(--border)] text-[var(--dim)]'
+                  }`}
+                >
+                  問題全文（{quizzes.length || TOTAL_QUIZ_COUNT}問）
+                </button>
               </div>
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-[var(--dim)] absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -145,11 +381,82 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                   onChange={(e) => {
                     onClearHighlight();
                     setSearch(e.target.value);
+                    setLimit(50);
                   }}
-                  placeholder="論点・キーワード検索"
-                  className="pl-8 pr-3 py-1.5 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--bg)] w-52"
+                  placeholder="キーワード検索"
+                  className="pl-8 pr-3 py-1.5 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--bg)] w-56"
                 />
               </div>
+            </div>
+
+            {/* 分野フィルタ */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-[var(--dim)] mr-1">分野:</span>
+              {['すべて', ...ALL_CATEGORIES].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    onClearHighlight();
+                    setCategoryFilter(cat);
+                    setLimit(50);
+                  }}
+                  className={`px-2.5 py-1 text-xs rounded-[4px] border cursor-pointer ${
+                    categoryFilter === cat && !highlightedFactId
+                      ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)]'
+                      : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {/* 学習段階フィルタ */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-[var(--dim)] mr-1">学習段階:</span>
+              {STAGE_FILTER_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onClearHighlight();
+                    setStageFilter(opt.id);
+                    setLimit(50);
+                  }}
+                  className={`px-2.5 py-1 text-xs rounded-[4px] border cursor-pointer ${
+                    stageFilter === opt.id
+                      ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                      : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)] text-xs">
+              <span className="text-[var(--dim)] tabular-nums">
+                該当件数:{' '}
+                {searchMode === 'facts'
+                  ? `${filteredFacts.length} 件`
+                  : `${filteredQuizzes.length} 問`}
+              </span>
+              {bulkQuizIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPracticeQuizzes(
+                      bulkQuizIds,
+                      `${categoryFilter} / ${STAGE_FILTER_OPTIONS.find((s) => s.id === stageFilter)?.label || ''}`,
+                      'dictionarySearch'
+                    )
+                  }
+                  className="px-3 py-1.5 bg-[var(--accent)] text-white rounded-[4px] font-medium cursor-pointer tabular-nums"
+                >
+                  この条件の関連問題（{bulkQuizIds.length}問）を演習
+                </button>
+              )}
             </div>
 
             {highlightedFactId && (
@@ -162,102 +469,382 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
             )}
           </div>
 
-          <div className="divide-y divide-[var(--border)] border border-[var(--border)] bg-[var(--surface)] rounded-[4px]">
-            {filteredFacts.slice(0, limit).map((fact) => {
-              const relatedIds = factToQuizzes.get(fact.id) || [];
-              return (
-                <div key={fact.id} className="p-4 space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--dim)]">
-                    <div className="flex items-center gap-2">
-                      <span className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--text)]">
-                        {fact.category}
-                      </span>
-                      <span>{fact.section}</span>
-                      {fact.topic && <span className="font-medium text-[var(--text)]">{fact.topic}</span>}
+          {searchMode === 'facts' ? (
+            <div className="divide-y divide-[var(--border)] border border-[var(--border)] bg-[var(--surface)] rounded-[4px]">
+              {filteredFacts.slice(0, limit).map((fact) => {
+                const related = factToQuizzes.get(fact.id) || [];
+                const completedCount = related.filter(
+                  (q) => progress.spacedRepetition?.[q.id]?.currentStage === 'completed'
+                ).length;
+                const wrongCount = related.filter(
+                  (q) => progress.history?.[q.id] && !progress.history[q.id].isFullyCorrect
+                ).length;
+                const badge =
+                  related.length === 0
+                    ? { label: '問題未紐付', tone: 'neutral' as const }
+                    : completedCount === related.length
+                      ? { label: '完全習得', tone: 'ok' as const }
+                      : wrongCount > 0
+                        ? { label: `要復習(${wrongCount})`, tone: 'accent' as const }
+                        : related.some((q) => progress.history?.[q.id])
+                          ? { label: '学習中', tone: 'info' as const }
+                          : { label: '未学習', tone: 'neutral' as const };
+
+                return (
+                  <div key={fact.id} className="p-4 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--dim)]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--text)]">
+                          {fact.category}
+                        </span>
+                        <span className={`px-1.5 py-0.5 border rounded-[3px] ${toneClass(badge.tone)}`}>
+                          {badge.label}
+                        </span>
+                        <span>{fact.section}</span>
+                        {fact.topic && (
+                          <span className="font-medium text-[var(--text)]">
+                            {highlightMatch(fact.topic, search)}
+                          </span>
+                        )}
+                      </div>
+                      {related.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPracticeQuizzes(
+                              related.map((q) => q.id),
+                              fact.topic || fact.section,
+                              'dictionarySearch'
+                            )
+                          }
+                          className="text-[var(--info)] hover:underline cursor-pointer tabular-nums"
+                        >
+                          関連問題（{related.length}問）を解く →
+                        </button>
+                      )}
                     </div>
-                    {relatedIds.length > 0 && (
+                    <p className="text-sm leading-relaxed">{highlightMatch(fact.factText, search)}</p>
+                  </div>
+                );
+              })}
+              {filteredFacts.length === 0 && (
+                <div className="p-8 text-center text-sm text-[var(--dim)]">
+                  条件に一致する論点はありません。
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border)] border border-[var(--border)] bg-[var(--surface)] rounded-[4px]">
+              {filteredQuizzes.slice(0, limit).map((q) => {
+                const badge = getQuizStageBadge(q.id);
+                return (
+                  <div key={q.id} className="p-4 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--dim)]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--text)]">
+                          {q.category}
+                        </span>
+                        <span className={`px-1.5 py-0.5 border rounded-[3px] ${toneClass(badge.tone)}`}>
+                          {badge.label}
+                        </span>
+                        <span>{q.sourceSection}</span>
+                      </div>
                       <button
                         type="button"
-                        onClick={() =>
-                          onPracticeQuizzes(relatedIds, fact.topic || fact.section)
-                        }
+                        onClick={() => onPracticeQuizzes([q.id], `${q.category} / ${q.id}`, 'dictionarySearch')}
                         className="text-[var(--info)] hover:underline cursor-pointer"
                       >
-                        関連問題（{relatedIds.length}問）を解く →
+                        この問題を解く →
                       </button>
-                    )}
+                    </div>
+                    <p className="text-sm leading-relaxed">{highlightMatch(q.question, search)}</p>
                   </div>
-                  <p className="text-sm leading-relaxed">{fact.factText}</p>
+                );
+              })}
+              {filteredQuizzes.length === 0 && (
+                <div className="p-8 text-center text-sm text-[var(--dim)]">
+                  条件に一致する問題はありません。
                 </div>
-              );
-            })}
-          </div>
+              )}
+            </div>
+          )}
 
-          {filteredFacts.length > limit && (
+          <AdSlot placement="reference" />
+
+          {(searchMode === 'facts' ? filteredFacts.length : filteredQuizzes.length) > limit && (
             <div className="text-center">
               <button
                 type="button"
                 onClick={() => setLimit((n) => n + 50)}
                 className="px-4 py-2 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--surface)] cursor-pointer"
               >
-                さらに表示（残り {filteredFacts.length - limit} 件）
+                さらに表示
               </button>
             </div>
           )}
         </div>
-      ) : (
-        <div className="space-y-6">
-          {/* 14日間棒グラフ */}
-          <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-4">
-            <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
-              <h3 className="font-serif-jp text-lg font-bold">直近14日間の演習推移</h3>
-              <span className="text-xs text-[var(--dim)]">棒の高さ＝解答数（濃色＝正解）</span>
+      )}
+
+      {subTab === 'review' && (
+        <div className="space-y-5">
+          {srEntries.orphanCount > 0 && (
+            <div className="border border-[var(--border)] bg-[var(--surface-alt)] rounded-[4px] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span>現在収録されていない旧問題IDの学習データが {srEntries.orphanCount} 件あります。</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const n = onCleanOrphanData();
+                  setCleanedMsg(`${n} 件の旧データを整理しました。`);
+                }}
+                className="px-3 py-1.5 border border-[var(--border-strong)] bg-[var(--surface)] rounded-[4px] cursor-pointer"
+              >
+                整理する
+              </button>
             </div>
-            <div className="grid grid-cols-14 gap-1.5 items-end h-40 pt-4">
+          )}
+          {cleanedMsg && <div className="text-xs text-[var(--ok)]">{cleanedMsg}</div>}
+
+          <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
+              <div>
+                <h3 className="font-serif-jp text-lg font-bold">本日復習期日の問題</h3>
+                <p className="text-xs text-[var(--dim)] tabular-nums">
+                  期日到来: {allDueQuizIds.length} 問
+                </p>
+              </div>
+              {allDueQuizIds.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 text-xs">
+                  {[10, 20, 30].map(
+                    (n) =>
+                      allDueQuizIds.length > n && (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() =>
+                            onPracticeQuizzes(allDueQuizIds.slice(0, n), `本日の復習 ${n}問`, 'spacedRepetition')
+                          }
+                          className="px-3 py-1.5 border border-[var(--border)] rounded-[4px] cursor-pointer tabular-nums"
+                        >
+                          {n}問解く
+                        </button>
+                      )
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPracticeQuizzes(allDueQuizIds, `本日の復習（全${allDueQuizIds.length}問）`, 'spacedRepetition')
+                    }
+                    className="px-3.5 py-1.5 bg-[var(--accent)] text-white rounded-[4px] font-medium cursor-pointer tabular-nums"
+                  >
+                    すべて復習（{allDueQuizIds.length}問）
+                  </button>
+                </div>
+              )}
+            </div>
+            {allDueQuizIds.length === 0 && (
+              <p className="text-sm text-[var(--dim)]">本日復習期日を迎えている問題はありません。</p>
+            )}
+          </section>
+
+          <div className="space-y-2.5">
+            {STAGE_META.map((st) => {
+              const items = srEntries.valid.filter((i) => i.currentStage === st.stageVal);
+              const dueCount =
+                st.stageVal === 'completed'
+                  ? 0
+                  : items.filter((i) => i.nextReviewDate && i.nextReviewDate <= today).length;
+              const isOpen = expandedStage === st.key;
+
+              return (
+                <div key={st.key} className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px]">
+                  <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedStage(isOpen ? null : st.key)}
+                      className="flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      {isOpen ? (
+                        <ChevronDown className="w-4 h-4 text-[var(--dim)]" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-[var(--dim)]" />
+                      )}
+                      <span className="font-bold text-sm">{st.label}</span>
+                      <span className="text-xs text-[var(--dim)] tabular-nums">
+                        {items.length}問{dueCount > 0 ? `（期日到来 ${dueCount}）` : ''}
+                      </span>
+                    </button>
+                    {items.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPracticeQuizzes(
+                            items.map((i) => i.quizId),
+                            st.label,
+                            'stageReview'
+                          )
+                        }
+                        className="text-xs px-3 py-1 border border-[var(--border)] rounded-[4px] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+                      >
+                        このステージを演習
+                      </button>
+                    )}
+                  </div>
+
+                  {isOpen && (
+                    <div className="border-t border-[var(--border)] divide-y divide-[var(--border)] max-h-80 overflow-y-auto">
+                      {items.length === 0 ? (
+                        <div className="p-4 text-xs text-[var(--dim)]">該当する問題はありません。</div>
+                      ) : (
+                        items.map((item) => {
+                          const q = quizMap.get(item.quizId);
+                          if (!q) return null;
+                          return (
+                            <div key={item.quizId} className="p-3.5 flex items-start justify-between gap-3 text-xs">
+                              <div className="space-y-0.5 flex-1">
+                                <div className="text-[var(--dim)]">
+                                  {q.category} ・ {q.sourceSection}
+                                  {item.nextReviewDate ? ` ・ 次回 ${formatShortDate(item.nextReviewDate)}` : ''}
+                                </div>
+                                <div className="text-sm text-[var(--text)]">{q.question}</div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => onPracticeQuizzes([q.id], `${q.category} / 復習`, 'stageReview')}
+                                  className="px-2 py-1 border border-[var(--border)] rounded-[3px] cursor-pointer"
+                                >
+                                  解く
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onResetQuizProgress(q.id)}
+                                  className="p-1 border border-[var(--border)] rounded-[3px] text-[var(--dim)] hover:text-[var(--accent)] cursor-pointer"
+                                  title="この問題の進捗をリセット"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'analytics' && (
+        <div className="space-y-6">
+          {/* 14日間棒グラフ（クリックで日別履歴表示） */}
+          <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-3">
+              <h3 className="font-serif-jp text-lg font-bold">直近14日間の演習推移</h3>
+              <span className="text-xs text-[var(--dim)]">日付をクリックするとその日の履歴を表示</span>
+            </div>
+            <div className="overflow-x-auto pb-1">
+              <div className="grid grid-cols-14 gap-1.5 items-end h-40 pt-4 min-w-[520px]">
               {last14Days.map((d) => {
                 const hPct = Math.round((d.count / maxDaily) * 100);
                 const cPct = d.count > 0 ? Math.round((d.correct / d.count) * 100) : 0;
+                const isSelected = selectedHistoryDate === d.date;
                 return (
-                  <div key={d.date} className="flex flex-col items-center gap-1 h-full justify-end">
+                  <button
+                    key={d.date}
+                    type="button"
+                    onClick={() => setSelectedHistoryDate(d.date)}
+                    className={`flex flex-col items-center gap-1 h-full justify-end cursor-pointer rounded-[2px] ${
+                      isSelected ? 'ring-1 ring-[var(--text)] p-0.5' : ''
+                    }`}
+                    title={`${d.label}: ${d.count}問（正解 ${d.correct}）`}
+                  >
                     <span className="text-[10px] text-[var(--dim)] tabular-nums">
                       {d.count > 0 ? d.count : ''}
                     </span>
                     <div
                       className="w-full bg-[var(--surface-alt)] border border-[var(--border)] rounded-t-[2px] overflow-hidden flex flex-col justify-end"
                       style={{ height: `${Math.max(4, hPct)}%` }}
-                      title={`${d.label}: ${d.count}問（正解 ${d.correct}）`}
                     >
-                      <div
-                        className="w-full bg-[var(--accent)]"
-                        style={{ height: `${cPct}%` }}
-                      />
+                      <div className="w-full bg-[var(--accent)]" style={{ height: `${cPct}%` }} />
                     </div>
                     <span className="text-[10px] text-[var(--dim)] tabular-nums">{d.label}</span>
-                  </div>
+                  </button>
                 );
               })}
+              </div>
+            </div>
+
+            {/* 選択日の解答履歴＆再演習 */}
+            <div className="pt-4 border-t border-[var(--border)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-bold tabular-nums">
+                  {formatShortDate(selectedHistoryDate)} の演習履歴（{selectedDayLogs.length}問）
+                </span>
+                {selectedDayLogs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPracticeQuizzes(
+                        selectedDayLogs.map((l) => l.quizId),
+                        `${formatShortDate(selectedHistoryDate)} の再演習`,
+                        'dailyHistory'
+                      )
+                    }
+                    className="text-xs px-3 py-1.5 bg-[var(--accent)] text-white rounded-[4px] cursor-pointer"
+                  >
+                    この日の問題を再演習
+                  </button>
+                )}
+              </div>
+              {selectedDayLogs.length === 0 ? (
+                <p className="text-xs text-[var(--dim)]">この日の演習記録はありません。</p>
+              ) : (
+                <div className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-[4px] max-h-56 overflow-y-auto">
+                  {selectedDayLogs.map((l) => {
+                    const q = quizMap.get(l.quizId);
+                    return (
+                      <div key={l.quizId} className="p-2.5 text-xs flex items-center justify-between gap-3">
+                        <div className="truncate">
+                          <span className="text-[var(--dim)] mr-2">[{l.category}]</span>
+                          <span>{q?.question || l.quizId}</span>
+                        </div>
+                        <span className={l.isFullyCorrect ? 'text-[var(--ok)] shrink-0' : 'text-[var(--accent)] shrink-0'}>
+                          {l.isFullyCorrect ? '正解' : '誤答'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </section>
 
-          {/* 忘却曲線ステージ分布 */}
+          {/* 忘却曲線ステージ分布（クリックで復習管理へ） */}
           <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-3">
             <h3 className="font-serif-jp text-lg font-bold border-b border-[var(--border)] pb-3">
               忘却曲線ステージ分布
             </h3>
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 text-center">
-              {[
-                { label: 'Stage 1 (1日)', val: srStages[1] },
-                { label: 'Stage 2 (3日)', val: srStages[2] },
-                { label: 'Stage 3 (1週)', val: srStages[3] },
-                { label: 'Stage 4 (2週)', val: srStages[4] },
-                { label: 'Stage 5 (1月)', val: srStages[5] },
-                { label: '完全習得', val: srStages.completed },
-              ].map((s) => (
-                <div key={s.label} className="p-3 border border-[var(--border)] rounded-[4px] bg-[var(--bg)]">
-                  <div className="text-xs text-[var(--dim)]">{s.label}</div>
-                  <div className="text-xl font-bold tabular-nums mt-1">{s.val}</div>
-                </div>
-              ))}
+              {STAGE_META.map((st) => {
+                const val = srEntries.valid.filter((i) => i.currentStage === st.stageVal).length;
+                return (
+                  <button
+                    key={st.key}
+                    type="button"
+                    onClick={() => {
+                      setExpandedStage(st.key);
+                      setSubTab('review');
+                    }}
+                    className="p-3 border border-[var(--border)] rounded-[4px] bg-[var(--bg)] hover:border-[var(--border-strong)] cursor-pointer text-center"
+                  >
+                    <div className="text-xs text-[var(--dim)]">{st.label.replace('（', ' (').replace('）', ')')}</div>
+                    <div className="text-xl font-bold tabular-nums mt-1">{val}</div>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -268,10 +855,10 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
             </h3>
             <div className="space-y-3">
               {ALL_CATEGORIES.map((cat) => {
-                const list = ALL_QUIZZES.filter((q) => q.category === cat);
+                const list = quizzes.filter((q) => q.category === cat);
                 const solved = list.filter((q) => progress.history?.[q.id]).length;
                 const correct = list.filter((q) => progress.history?.[q.id]?.isFullyCorrect).length;
-                const pct = Math.round((correct / Math.max(1, list.length)) * 100);
+                const pct = list.length > 0 ? Math.round((correct / list.length) * 100) : 0;
                 return (
                   <div key={cat} className="space-y-1">
                     <div className="flex justify-between text-xs">

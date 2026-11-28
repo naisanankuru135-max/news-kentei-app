@@ -5,12 +5,38 @@ import {
   MockHistoryRecord,
   OptionKey,
   QuizMode,
+  QuizQuestion,
   ResumeSession,
+  SpacedRepetitionItem,
   UserProgress,
 } from '../types/app';
 
 const STORAGE_KEY = 'quiz_master_progress_v1';
 const THEME_STORAGE_KEY = 'news_kentei_theme_v1';
+
+const KNOWN_KEYS = new Set([
+  'history',
+  'bookmarks',
+  'bookmarksUpdatedAt',
+  'streak',
+  'dailyGoal',
+  'activityHistory',
+  'activeSession',
+  'sessionUpdatedAt',
+  'spacedRepetition',
+  'dailyLogs',
+  'mockHistory',
+  'manualMocks',
+  'deletedManualMockIds',
+  'examTarget',
+  'mockPassThreshold',
+  'shuffleOptions',
+  'legacyFields',
+]);
+
+function hasLocalStorage(): boolean {
+  return typeof localStorage !== 'undefined';
+}
 
 export function toLocalDateString(date: Date): string {
   const year = date.getFullYear();
@@ -31,11 +57,10 @@ export function addDays(dateStr: string, days: number): string {
 }
 
 export function getDefaultExamTarget(): ExamTarget {
-  // デフォルト目標日: 次期試験目安（設定画面からいつでも変更可能）
   return {
-    title: 'ニュース時事能力検定 目標試験',
-    date: '2027-02-14',
-    venueNote: '受験票・筆記用具（HB/B）・腕時計（非スマートウォッチ）・身分証明書を確認',
+    title: 'ニュース時事能力検定',
+    date: '',
+    venueNote: '',
   };
 }
 
@@ -54,28 +79,108 @@ export function getDefaultProgress(): UserProgress {
     dailyLogs: {},
     mockHistory: [],
     manualMocks: [],
+    deletedManualMockIds: [],
     examTarget: getDefaultExamTarget(),
+    mockPassThreshold: 70,
     shuffleOptions: true,
   };
 }
 
+export function normalizeProgress(raw: unknown): UserProgress {
+  const def = getDefaultProgress();
+  if (!raw || typeof raw !== 'object') return def;
+
+  const obj = raw as Record<string, unknown>;
+  const legacy: Record<string, unknown> =
+    obj.legacyFields && typeof obj.legacyFields === 'object'
+      ? { ...(obj.legacyFields as Record<string, unknown>) }
+      : {};
+
+  for (const [key, val] of Object.entries(obj)) {
+    if (!KNOWN_KEYS.has(key) && val !== undefined) {
+      legacy[key] = val;
+    }
+  }
+
+  const rawSession = obj.activeSession as Partial<ResumeSession> | null | undefined;
+  const normalizedSession: ResumeSession | null =
+    rawSession && Array.isArray(rawSession.quizIds) && rawSession.quizIds.length > 0
+      ? {
+          mode: rawSession.mode || 'daily30',
+          category: rawSession.category,
+          quizIds: rawSession.quizIds,
+          currentIndex: Math.max(
+            0,
+            Math.min(rawSession.quizIds.length - 1, rawSession.currentIndex || 0)
+          ),
+          answers: rawSession.answers && typeof rawSession.answers === 'object' ? rawSession.answers : {},
+          timestamp: rawSession.timestamp || new Date().toISOString(),
+          shuffleSeed:
+            typeof rawSession.shuffleSeed === 'number'
+              ? rawSession.shuffleSeed
+              : (rawSession.quizIds[0]?.length || 1) * 997,
+          startedAt: rawSession.startedAt,
+          mockDeadline: rawSession.mockDeadline,
+          mockDurationSeconds: rawSession.mockDurationSeconds,
+        }
+      : null;
+
+  const rawStreak = obj.streak as Partial<UserProgress['streak']> | undefined;
+  const rawExam = obj.examTarget as Partial<ExamTarget> | undefined;
+
+  return {
+    history:
+      obj.history && typeof obj.history === 'object'
+        ? (obj.history as Record<string, AnswerRecord>)
+        : {},
+    bookmarks: Array.isArray(obj.bookmarks) ? (obj.bookmarks as string[]) : [],
+    bookmarksUpdatedAt:
+      typeof obj.bookmarksUpdatedAt === 'string' ? obj.bookmarksUpdatedAt : undefined,
+    streak: {
+      current: typeof rawStreak?.current === 'number' ? rawStreak.current : 0,
+      lastActiveDate: typeof rawStreak?.lastActiveDate === 'string' ? rawStreak.lastActiveDate : '',
+    },
+    dailyGoal:
+      typeof obj.dailyGoal === 'number' && obj.dailyGoal >= 5 && obj.dailyGoal <= 100
+        ? obj.dailyGoal
+        : 30,
+    activityHistory: Array.isArray(obj.activityHistory)
+      ? (obj.activityHistory as UserProgress['activityHistory'])
+      : def.activityHistory,
+    activeSession: normalizedSession,
+    sessionUpdatedAt: typeof obj.sessionUpdatedAt === 'string' ? obj.sessionUpdatedAt : undefined,
+    spacedRepetition:
+      obj.spacedRepetition && typeof obj.spacedRepetition === 'object'
+        ? (obj.spacedRepetition as Record<string, SpacedRepetitionItem>)
+        : {},
+    dailyLogs:
+      obj.dailyLogs && typeof obj.dailyLogs === 'object'
+        ? (obj.dailyLogs as UserProgress['dailyLogs'])
+        : {},
+    mockHistory: Array.isArray(obj.mockHistory) ? (obj.mockHistory as MockHistoryRecord[]) : [],
+    manualMocks: Array.isArray(obj.manualMocks) ? (obj.manualMocks as ManualMockRecord[]) : [],
+    deletedManualMockIds: Array.isArray(obj.deletedManualMockIds)
+      ? (obj.deletedManualMockIds as string[])
+      : [],
+    examTarget: rawExam
+      ? {
+          title: typeof rawExam.title === 'string' && rawExam.title.trim() ? rawExam.title : 'ニュース時事能力検定',
+          date: typeof rawExam.date === 'string' ? rawExam.date : '',
+          venueNote: typeof rawExam.venueNote === 'string' ? rawExam.venueNote : '',
+        }
+      : getDefaultExamTarget(),
+    mockPassThreshold: obj.mockPassThreshold === 80 ? 80 : 70,
+    shuffleOptions: obj.shuffleOptions === false ? false : true,
+    legacyFields: Object.keys(legacy).length > 0 ? legacy : undefined,
+  };
+}
+
 export function loadProgress(): UserProgress {
+  if (!hasLocalStorage()) return getDefaultProgress();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return getDefaultProgress();
-    const data = JSON.parse(raw) as UserProgress;
-
-    if (!data.history) data.history = {};
-    if (!data.bookmarks) data.bookmarks = [];
-    if (!data.streak) data.streak = { current: 0, lastActiveDate: '' };
-    if (!data.dailyGoal) data.dailyGoal = 30;
-    if (!data.activityHistory) data.activityHistory = [];
-    if (!data.spacedRepetition) data.spacedRepetition = {};
-    if (!data.dailyLogs) data.dailyLogs = {};
-    if (!data.mockHistory) data.mockHistory = [];
-    if (!data.manualMocks) data.manualMocks = [];
-    if (!data.examTarget) data.examTarget = getDefaultExamTarget();
-    if (data.shuffleOptions === undefined) data.shuffleOptions = true;
+    const data = normalizeProgress(JSON.parse(raw));
 
     const today = getTodayString();
     if (data.streak.lastActiveDate && data.streak.lastActiveDate !== today) {
@@ -95,6 +200,7 @@ export function loadProgress(): UserProgress {
 }
 
 export function saveProgress(progress: UserProgress): void {
+  if (!hasLocalStorage()) return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
   } catch (e) {
@@ -114,18 +220,17 @@ export function isAnswerFullyCorrect(
   );
 }
 
-export function recordAnswer(
+function applySingleAnswerInPlace(
+  progress: UserProgress,
   quizId: string,
   category: string,
   userAnswers: OptionKey[],
   correctAnswers: OptionKey[],
-  mode?: QuizMode,
-  base?: UserProgress
-): UserProgress {
-  const progress = base ? structuredClone(base) : loadProgress();
+  mode: QuizMode,
+  isRetry = false
+): void {
   const today = getTodayString();
   const isFullyCorrect = isAnswerFullyCorrect(userAnswers, correctAnswers);
-
   const correctHits = userAnswers.filter((a) => correctAnswers.includes(a)).length;
   const incorrectHits = userAnswers.filter((a) => !correctAnswers.includes(a)).length;
   const rawScore = (correctHits - incorrectHits) / Math.max(1, correctAnswers.length);
@@ -134,8 +239,8 @@ export function recordAnswer(
   const record: AnswerRecord = {
     quizId,
     category,
-    userAnswers,
-    correctAnswers,
+    userAnswers: [...userAnswers],
+    correctAnswers: [...correctAnswers],
     isFullyCorrect,
     score,
     answeredAt: new Date().toISOString(),
@@ -203,41 +308,124 @@ export function recordAnswer(
     }
   }
 
-  if (!progress.dailyLogs) progress.dailyLogs = {};
-  if (!progress.dailyLogs[today]) progress.dailyLogs[today] = [];
-  progress.dailyLogs[today].push({
-    quizId,
-    category,
-    isFullyCorrect,
-    answeredAt: record.answeredAt,
-    stage: currentLogStage,
-    mode,
-  });
+  if (!isRetry) {
+    if (!progress.dailyLogs) progress.dailyLogs = {};
+    if (!progress.dailyLogs[today]) progress.dailyLogs[today] = [];
+    progress.dailyLogs[today].push({
+      quizId,
+      category,
+      isFullyCorrect,
+      answeredAt: record.answeredAt,
+      stage: currentLogStage,
+      mode,
+    });
 
-  if (!progress.streak.lastActiveDate) {
-    progress.streak.current = 1;
-    progress.streak.lastActiveDate = today;
-  } else if (progress.streak.lastActiveDate !== today) {
-    const last = new Date(progress.streak.lastActiveDate);
-    const cur = new Date(today);
-    const diffDays = Math.floor((cur.getTime() - last.getTime()) / (1000 * 60 * 60 * 24));
-    if (diffDays === 1) progress.streak.current += 1;
-    else if (diffDays > 1) progress.streak.current = 1;
-    progress.streak.lastActiveDate = today;
-  }
-
-  if (mode !== 'mockTest') {
-    let todayActivity = progress.activityHistory.find((a) => a.date === today);
-    if (!todayActivity) {
-      todayActivity = { date: today, count: 0, correctCount: 0 };
-      progress.activityHistory.push(todayActivity);
+    if (!progress.streak.lastActiveDate) {
+      progress.streak.current = 1;
+      progress.streak.lastActiveDate = today;
+    } else if (progress.streak.lastActiveDate !== today) {
+      const last = new Date(progress.streak.lastActiveDate);
+      const cur = new Date(today);
+      const diffDays = Math.floor((cur.getTime() - last.getTime()) / (1000 * 60 * 60 * 24));
+      if (diffDays === 1) progress.streak.current += 1;
+      else if (diffDays > 1) progress.streak.current = 1;
+      progress.streak.lastActiveDate = today;
     }
-    todayActivity.count += 1;
-    if (isFullyCorrect) todayActivity.correctCount += 1;
+
+    if (mode !== 'mockTest') {
+      let todayActivity = progress.activityHistory.find((a) => a.date === today);
+      if (!todayActivity) {
+        todayActivity = { date: today, count: 0, correctCount: 0 };
+        progress.activityHistory.push(todayActivity);
+      }
+      todayActivity.count += 1;
+      if (isFullyCorrect) todayActivity.correctCount += 1;
+    }
+  }
+}
+
+export function commitAnswerAndSession(
+  base: UserProgress,
+  quiz: QuizQuestion,
+  userAnswers: OptionKey[],
+  updatedSession: ResumeSession,
+  mode: QuizMode,
+  options?: { isRetry?: boolean; persist?: boolean }
+): UserProgress {
+  const next = structuredClone(base);
+  applySingleAnswerInPlace(
+    next,
+    quiz.id,
+    quiz.category,
+    userAnswers,
+    quiz.correctAnswers,
+    mode,
+    options?.isRetry ?? false
+  );
+  next.activeSession = updatedSession;
+  next.sessionUpdatedAt = new Date().toISOString();
+  if (options?.persist !== false) saveProgress(next);
+  return next;
+}
+
+export function commitMockTestCompletion(
+  base: UserProgress,
+  session: ResumeSession,
+  quizMap: Map<string, QuizQuestion>,
+  passThreshold: 70 | 80 = 70,
+  persist = true
+): { progress: UserProgress; record: MockHistoryRecord } {
+  const next = structuredClone(base);
+  let score = 0;
+  const categoryStats: Record<string, { correct: number; total: number }> = {};
+  const incorrectIds: string[] = [];
+
+  for (const qId of session.quizIds) {
+    const q = quizMap.get(qId);
+    if (!q) continue;
+    if (!categoryStats[q.category]) {
+      categoryStats[q.category] = { correct: 0, total: 0 };
+    }
+    categoryStats[q.category].total += 1;
+
+    const userAns = session.answers[qId] || [];
+    applySingleAnswerInPlace(next, q.id, q.category, userAns, q.correctAnswers, 'mockTest', false);
+    if (isAnswerFullyCorrect(userAns, q.correctAnswers)) {
+      score += 1;
+      categoryStats[q.category].correct += 1;
+    } else {
+      incorrectIds.push(qId);
+    }
   }
 
-  saveProgress(progress);
-  return progress;
+  const total = session.quizIds.length;
+  const accuracy = total > 0 ? Math.round((score / total) * 100) : 0;
+  const duration = session.mockDurationSeconds || 3000;
+  const remaining = session.mockDeadline
+    ? Math.max(0, Math.round((session.mockDeadline - Date.now()) / 1000))
+    : 0;
+  const elapsedSeconds = Math.max(1, duration - remaining);
+
+  const record: MockHistoryRecord = {
+    id: `mock-${Date.now()}`,
+    completedAt: new Date().toISOString(),
+    date: getTodayString(),
+    score,
+    total,
+    accuracy,
+    elapsedSeconds,
+    passed: accuracy >= passThreshold,
+    categoryStats,
+    incorrectIds,
+  };
+
+  const history = next.mockHistory || [];
+  next.mockHistory = [record, ...history].slice(0, 50);
+  next.activeSession = null;
+  next.sessionUpdatedAt = new Date().toISOString();
+
+  if (persist) saveProgress(next);
+  return { progress: next, record };
 }
 
 export function getTodayStudyCount(progress: UserProgress): number {
@@ -267,16 +455,6 @@ export function clearActiveSession(base?: UserProgress): UserProgress {
   return progress;
 }
 
-export function addMockHistory(record: MockHistoryRecord, base?: UserProgress): UserProgress {
-  const progress = base ? structuredClone(base) : loadProgress();
-  const history = progress.mockHistory || [];
-  if (!history.some((item) => item.id === record.id)) {
-    progress.mockHistory = [record, ...history].slice(0, 50);
-  }
-  saveProgress(progress);
-  return progress;
-}
-
 export function upsertManualMock(record: ManualMockRecord, base?: UserProgress): UserProgress {
   const progress = base ? structuredClone(base) : loadProgress();
   const list = progress.manualMocks || [];
@@ -285,6 +463,9 @@ export function upsertManualMock(record: ManualMockRecord, base?: UserProgress):
   else list.unshift(record);
   list.sort((a, b) => b.takenDate.localeCompare(a.takenDate));
   progress.manualMocks = list;
+  progress.deletedManualMockIds = (progress.deletedManualMockIds || []).filter(
+    (did) => did !== record.id
+  );
   saveProgress(progress);
   return progress;
 }
@@ -292,6 +473,9 @@ export function upsertManualMock(record: ManualMockRecord, base?: UserProgress):
 export function deleteManualMock(id: string, base?: UserProgress): UserProgress {
   const progress = base ? structuredClone(base) : loadProgress();
   progress.manualMocks = (progress.manualMocks || []).filter((m) => m.id !== id);
+  const deletedSet = new Set(progress.deletedManualMockIds || []);
+  deletedSet.add(id);
+  progress.deletedManualMockIds = Array.from(deletedSet);
   saveProgress(progress);
   return progress;
 }
@@ -301,16 +485,63 @@ export function toggleQuizBookmark(quizId: string, base?: UserProgress): UserPro
   const idx = progress.bookmarks.indexOf(quizId);
   if (idx >= 0) progress.bookmarks.splice(idx, 1);
   else progress.bookmarks.push(quizId);
+  progress.bookmarksUpdatedAt = new Date().toISOString();
   saveProgress(progress);
   return progress;
 }
 
+export function resetSpacedRepetition(quizId: string, base?: UserProgress): UserProgress {
+  const progress = base ? structuredClone(base) : loadProgress();
+  if (progress.spacedRepetition) delete progress.spacedRepetition[quizId];
+  if (progress.history) delete progress.history[quizId];
+  saveProgress(progress);
+  return progress;
+}
+
+export function cleanOrphanProgress(
+  validQuizIds: string[],
+  base?: UserProgress
+): { progress: UserProgress; cleanedCount: number } {
+  const progress = base ? structuredClone(base) : loadProgress();
+  const validSet = new Set(validQuizIds);
+  let cleanedCount = 0;
+
+  for (const id of Object.keys(progress.spacedRepetition || {})) {
+    if (!validSet.has(id)) {
+      delete progress.spacedRepetition[id];
+      cleanedCount++;
+    }
+  }
+  for (const id of Object.keys(progress.history || {})) {
+    if (!validSet.has(id)) {
+      delete progress.history[id];
+      cleanedCount++;
+    }
+  }
+  const nextBookmarks = (progress.bookmarks || []).filter((id) => {
+    if (!validSet.has(id)) {
+      cleanedCount++;
+      return false;
+    }
+    return true;
+  });
+  progress.bookmarks = nextBookmarks;
+
+  if (cleanedCount > 0) saveProgress(progress);
+  return { progress, cleanedCount };
+}
+
 export function loadThemePreference(): 'light' | 'dark' {
+  if (!hasLocalStorage()) return 'light';
   const stored = localStorage.getItem(THEME_STORAGE_KEY);
   if (stored === 'light' || stored === 'dark') return stored;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+    ? 'dark'
+    : 'light';
 }
 
 export function saveThemePreference(theme: 'light' | 'dark'): void {
+  if (!hasLocalStorage()) return;
   localStorage.setItem(THEME_STORAGE_KEY, theme);
 }

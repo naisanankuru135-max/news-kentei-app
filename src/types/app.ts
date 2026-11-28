@@ -56,7 +56,9 @@ export type QuizMode =
   | 'category'
   | 'spacedRepetition'
   | 'dictionarySearch'
-  | 'bookmark';
+  | 'bookmark'
+  | 'dailyHistory'
+  | 'stageReview';
 
 export interface ResumeSession {
   mode: QuizMode;
@@ -65,6 +67,8 @@ export interface ResumeSession {
   currentIndex: number;
   answers: Record<string, OptionKey[]>;
   timestamp: string;
+  shuffleSeed: number;
+  startedAt?: string;
   mockDeadline?: number;
   mockDurationSeconds?: number;
 }
@@ -116,13 +120,14 @@ export interface ManualMockRecord {
 
 export interface ExamTarget {
   title: string;
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (空文字の場合は未設定)
   venueNote: string;
 }
 
 export interface UserProgress {
   history: Record<string, AnswerRecord>;
   bookmarks: string[];
+  bookmarksUpdatedAt?: string;
   streak: {
     current: number;
     lastActiveDate: string;
@@ -135,6 +140,19 @@ export interface UserProgress {
   dailyLogs: Record<string, DailyLogRecord[]>;
   mockHistory?: MockHistoryRecord[];
   manualMocks?: ManualMockRecord[];
+  deletedManualMockIds?: string[];
   examTarget?: ExamTarget;
+  mockPassThreshold?: 70 | 80;
   shuffleOptions?: boolean;
+  /** 旧 quiz-master-app 固有フィールド（rpg 等）を無破壊保持するための領域 */
+  legacyFields?: Record<string, unknown>;
+}
+
+export type SyncState = 'idle' | 'syncing' | 'synced' | 'pending' | 'error';
+
+export interface SyncStatusInfo {
+  state: SyncState;
+  pendingCount: number;
+  lastSyncedAt?: string;
+  lastError?: string;
 }

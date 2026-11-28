@@ -2,9 +2,46 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('news_kentei_theme_v1');
+          var dark =
+            saved === 'dark' ||
+            (saved !== 'light' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        } catch (e) {}
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <link rel="icon" href="data:," />
+    <meta name="theme-color" content="#b8331b" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta
+      name="description"
+      content="政治・経済・国際・暮らし・社会環境の全881問と1,694論点を収録したニュース時事能力検定対策の非公式総合学習アプリ。忘却曲線復習・本番形式模試・模試スコア管理に対応。"
+    />
+    <meta property="og:title" content="ニュース検定 総合学習帳" />
+    <meta
+      property="og:description"
+      content="全881問・1,694論点の演習、忘却曲線による復習管理、45問本番模試に対応したWeb学習帳。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="ja_JP" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "ニュース検定 総合学習帳",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Web",
+        "inLanguage": "ja",
+        "description": "政治・経済・国際・暮らし・社会環境の全881問・1,694論点を収録したニュース検定対策の非公式学習Webアプリ"
+      }
+    </script>
     <title>ニュース検定 総合学習帳</title>
   </head>
   <body>

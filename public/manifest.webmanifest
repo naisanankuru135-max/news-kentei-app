@@ -1,0 +1,16 @@
+{
+  "name": "ニュース検定 総合学習帳",
+  "short_name": "ニュース検定",
+  "description": "政治・経済・国際・暮らし・社会環境の全881問と1,694論点を網羅したニュース検定対策学習アプリ",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#faf9f5",
+  "theme_color": "#b8331b",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

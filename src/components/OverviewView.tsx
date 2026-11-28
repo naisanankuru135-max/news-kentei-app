@@ -1,8 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import {
-  ALL_CATEGORIES,
-  ALL_QUIZZES,
-} from '../data/quizzes';
+import { CATEGORY_META, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
 import {
   ExamTarget,
   ManualMockRecord,
@@ -10,10 +7,12 @@ import {
   UserProgress,
 } from '../types/app';
 import { getTodayString, getTodayStudyCount } from '../utils/storage';
+import { AdSlot } from './AdSlot';
 
 interface OverviewViewProps {
   progress: UserProgress;
-  onStartQuiz: (mode: QuizMode, category?: string) => void;
+  onStartQuiz: (mode: QuizMode, category?: string, maxCount?: number) => void;
+  onStartQuickTrial: () => void;
   onResumeSession: () => void;
   onDiscardSession: () => void;
   onUpsertManualMock: (record: ManualMockRecord) => void;
@@ -21,7 +20,8 @@ interface OverviewViewProps {
   onUpdateExamTarget: (target: ExamTarget) => void;
 }
 
-function daysUntilDate(dateStr: string): number {
+function daysUntilDate(dateStr: string): number | null {
+  if (!dateStr) return null;
   const fmt = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Tokyo',
     year: 'numeric',
@@ -31,13 +31,14 @@ function daysUntilDate(dateStr: string): number {
   const todayStr = fmt.format(new Date());
   const [ty, tm, td] = todayStr.split('-').map(Number);
   const [ey, em, ed] = dateStr.split('-').map(Number);
-  if (!ey || !em || !ed) return 0;
+  if (!ey || !em || !ed) return null;
   const todayUtc = Date.UTC(ty, tm - 1, td);
   const examUtc = Date.UTC(ey, em - 1, ed);
   return Math.round((examUtc - todayUtc) / 86_400_000);
 }
 
 function formatJapaneseDate(iso: string): string {
+  if (!iso) return '';
   const [y, m, d] = iso.split('-').map(Number);
   if (!y || !m || !d) return iso;
   const dt = new Date(y, m - 1, d);
@@ -48,6 +49,7 @@ function formatJapaneseDate(iso: string): string {
 export const OverviewView: React.FC<OverviewViewProps> = ({
   progress,
   onStartQuiz,
+  onStartQuickTrial,
   onResumeSession,
   onDiscardSession,
   onUpsertManualMock,
@@ -58,8 +60,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const todayCount = getTodayStudyCount(progress);
   const dailyGoal = progress.dailyGoal || 30;
   const examTarget = progress.examTarget || {
-    title: 'ニュース時事能力検定 目標試験',
-    date: '2027-02-14',
+    title: 'ニュース時事能力検定',
+    date: '',
     venueNote: '',
   };
   const daysLeft = daysUntilDate(examTarget.date);
@@ -76,6 +78,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [mockScore, setMockScore] = useState('');
   const [mockMax, setMockMax] = useState('45');
   const [mockNote, setMockNote] = useState('');
+  const [confirmDeleteMockId, setConfirmDeleteMockId] = useState<string | null>(null);
 
   const stats = useMemo(() => {
     const historyValues = Object.values(progress.history || {});
@@ -85,30 +88,29 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     const dueReviewCount = Object.values(progress.spacedRepetition || {}).filter(
       (i) => i.currentStage !== 'completed' && i.nextReviewDate && i.nextReviewDate <= today
     ).length;
-    const unattemptedCount = Math.max(0, ALL_QUIZZES.length - solvedCount);
+    const unattemptedCount = Math.max(0, TOTAL_QUIZ_COUNT - solvedCount);
 
-    const byCategory = ALL_CATEGORIES.map((cat) => {
-      const catQuizzes = ALL_QUIZZES.filter((q) => q.category === cat);
-      let catSolved = 0;
-      let catCorrect = 0;
-      for (const q of catQuizzes) {
-        const h = progress.history?.[q.id];
-        if (h) {
-          catSolved++;
-          if (h.isFullyCorrect) catCorrect++;
-        }
-      }
+    const catSolvedMap = new Map<string, { solved: number; correct: number }>();
+    for (const h of historyValues) {
+      const cur = catSolvedMap.get(h.category) || { solved: 0, correct: 0 };
+      cur.solved += 1;
+      if (h.isFullyCorrect) cur.correct += 1;
+      catSolvedMap.set(h.category, cur);
+    }
+
+    const byCategory = CATEGORY_META.map((meta) => {
+      const counts = catSolvedMap.get(meta.category) || { solved: 0, correct: 0 };
       return {
-        category: cat,
-        total: catQuizzes.length,
-        solved: catSolved,
-        correct: catCorrect,
-        accuracy: catSolved > 0 ? Math.round((catCorrect / catSolved) * 100) : 0,
+        category: meta.category,
+        total: meta.count,
+        solved: counts.solved,
+        correct: counts.correct,
+        accuracy: counts.solved > 0 ? Math.round((counts.correct / counts.solved) * 100) : 0,
       };
     });
 
     return {
-      total: ALL_QUIZZES.length,
+      total: TOTAL_QUIZ_COUNT,
       solvedCount,
       correctCount,
       wrongCount,
@@ -122,7 +124,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     const auto = (progress.mockHistory || []).map((m) => ({
       id: m.id,
       source: 'app' as const,
-      label: `アプリ本番模試`,
+      label: 'アプリ本番模試',
       takenDate: m.date,
       score: m.score,
       maxScore: m.total,
@@ -144,7 +146,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   const handleSaveExam = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!examTitle.trim() || !examDate) return;
+    if (!examTitle.trim()) return;
     onUpdateExamTarget({
       title: examTitle.trim(),
       date: examDate,
@@ -195,28 +197,53 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   return (
     <div className="space-y-8">
+      {/* 初回訪問者向けイントロ（まだ1問も解いていない場合） */}
+      {stats.solvedCount === 0 && !progress.activeSession && (
+        <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1 max-w-2xl">
+            <div className="text-xs font-medium text-[var(--dim)]">登録不要・すぐ使える演習帳</div>
+            <h2 className="font-serif-jp text-lg sm:text-xl font-bold">
+              全{TOTAL_QUIZ_COUNT}問の分野別問題と{TOTAL_FACT_COUNT.toLocaleString()}件の論点索引
+            </h2>
+            <p className="text-xs sm:text-sm text-[var(--dim)] leading-relaxed">
+              政治・経済・国際・暮らし・社会環境の演習、忘却曲線に沿った5段階復習、45問の本番模試をブラウザだけで進められます。解答データは端末内に自動保存され、任意でクラウド同期も可能です。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onStartQuickTrial}
+            className="shrink-0 px-4 py-2.5 text-sm font-medium bg-[var(--accent)] text-white rounded-[4px] hover:bg-[var(--accent-hover)] cursor-pointer"
+          >
+            まず5問試してみる
+          </button>
+        </section>
+      )}
+
       {/* 試験カウントダウン紙面枠 */}
       <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <div className="text-xs font-medium tracking-wider text-[var(--dim)] uppercase">
+            <div className="text-xs font-medium tracking-wider text-[var(--dim)]">
               目標試験スケジュール
             </div>
             <h2 className="font-serif-jp text-xl sm:text-2xl font-bold text-[var(--text)]">
               {examTarget.title}
             </h2>
             <p className="text-sm text-[var(--dim)]">
-              {formatJapaneseDate(examTarget.date)}
-              {examTarget.venueNote ? ` — ${examTarget.venueNote}` : ''}
+              {examTarget.date
+                ? `${formatJapaneseDate(examTarget.date)}${examTarget.venueNote ? ` — ${examTarget.venueNote}` : ''}`
+                : '受験予定日を設定すると残り日数を表示します'}
             </p>
           </div>
           <div className="flex items-baseline gap-3">
-            <div className="text-right">
-              <div className="text-xs text-[var(--dim)]">試験日まで</div>
-              <div className="font-serif-jp text-3xl sm:text-4xl font-bold tabular-nums text-[var(--accent)]">
-                {daysLeft > 0 ? `あと${daysLeft}日` : daysLeft === 0 ? '本日' : `${Math.abs(daysLeft)}日経過`}
+            {daysLeft !== null && (
+              <div className="text-right">
+                <div className="text-xs text-[var(--dim)]">試験日まで</div>
+                <div className="font-serif-jp text-3xl sm:text-4xl font-bold tabular-nums text-[var(--accent)]">
+                  {daysLeft > 0 ? `あと${daysLeft}日` : daysLeft === 0 ? '本日' : `${Math.abs(daysLeft)}日経過`}
+                </div>
               </div>
-            </div>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -227,7 +254,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               }}
               className="text-xs px-2.5 py-1.5 border border-[var(--border)] rounded-[4px] text-[var(--dim)] hover:text-[var(--text)] hover:border-[var(--border-strong)] cursor-pointer"
             >
-              {editingExam ? '閉じる' : '日程変更'}
+              {editingExam ? '閉じる' : examTarget.date ? '日程変更' : '日程を設定'}
             </button>
           </div>
         </div>
@@ -235,7 +262,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         {editingExam && (
           <form onSubmit={handleSaveExam} className="mt-4 pt-4 border-t border-[var(--border)] grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs text-[var(--dim)] mb-1">試験名</label>
+              <label className="block text-xs text-[var(--dim)] mb-1">目標・級など</label>
               <input
                 value={examTitle}
                 onChange={(e) => setExamTitle(e.target.value)}
@@ -250,17 +277,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 value={examDate}
                 onChange={(e) => setExamDate(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-[var(--border)] rounded-[4px] bg-[var(--bg)]"
-                required
               />
             </div>
             <div>
-              <label className="block text-xs text-[var(--dim)] mb-1">メモ・会場・持ち物</label>
+              <label className="block text-xs text-[var(--dim)] mb-1">メモ（会場・持ち物など）</label>
               <div className="flex gap-2">
                 <input
                   value={examVenue}
                   onChange={(e) => setExamVenue(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-[var(--border)] rounded-[4px] bg-[var(--bg)]"
-                  placeholder="会場や持ち物メモ"
+                  placeholder="任意メモ"
                 />
                 <button
                   type="submit"
@@ -388,7 +414,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => onStartQuiz('unattempted')}
+                onClick={() => onStartQuiz('unattempted', undefined, 30)}
                 className="px-3 py-2 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] rounded-[4px] text-xs sm:text-sm text-center cursor-pointer"
               >
                 未解答（{stats.unattemptedCount}）
@@ -436,7 +462,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   <td className="py-2.5 pl-3 text-right">
                     <button
                       type="button"
-                      onClick={() => onStartQuiz('category', row.category)}
+                      onClick={() => onStartQuiz('category', row.category, 20)}
                       className="text-xs px-2.5 py-1 border border-[var(--border)] rounded-[4px] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
                     >
                       演習
@@ -449,7 +475,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
-      {/* 模試スコア記録（アプリ模試＋紙模試手動記録の統合） */}
+      {/* 模試スコア記録 */}
       <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3 mb-4">
           <div>
@@ -590,13 +616,35 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         >
                           編集
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteManualMock(item.id)}
-                          className="text-xs px-2 py-1 border border-[var(--border)] rounded-[4px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
-                        >
-                          削除
-                        </button>
+                        {confirmDeleteMockId === item.id ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteMockId(null);
+                                onDeleteManualMock(item.id);
+                              }}
+                              className="text-xs px-2 py-1 bg-[var(--accent)] text-white rounded-[4px] cursor-pointer"
+                            >
+                              削除確定
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteMockId(null)}
+                              className="text-xs px-2 py-1 border border-[var(--border)] rounded-[4px] cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteMockId(item.id)}
+                            className="text-xs px-2 py-1 border border-[var(--border)] rounded-[4px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                          >
+                            削除
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -606,6 +654,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         )}
       </section>
+
+      <AdSlot placement="overview" />
     </div>
   );
 };
