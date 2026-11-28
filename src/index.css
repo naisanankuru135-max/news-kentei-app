@@ -1,0 +1,58 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&family=Shippori+Mincho+B1:wght@500;700;800&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-serif-jp: "Shippori Mincho B1", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --font-sans-jp: "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --bg: #faf9f5;
+  --surface: #ffffff;
+  --surface-alt: #f3f1ea;
+  --text: #1a1917;
+  --dim: #68655e;
+  --border: #e2dfd5;
+  --border-strong: #c8c4b8;
+  --accent: #b8331b;
+  --accent-hover: #992814;
+  --accent-soft: #f8ebe8;
+  --ok: #1f5c43;
+  --ok-soft: #eaf4ef;
+  --info: #1e3a5f;
+  --info-soft: #ebf0f6;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141412;
+  --surface: #1d1c19;
+  --surface-alt: #252320;
+  --text: #ece9e2;
+  --dim: #9e9a90;
+  --border: #32302b;
+  --border-strong: #4a4740;
+  --accent: #e06144;
+  --accent-hover: #eb785e;
+  --accent-soft: #31211d;
+  --ok: #5bb88e;
+  --ok-soft: #1a2d24;
+  --info: #7ea8d8;
+  --info-soft: #1c2633;
+}
+
+html, body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans-jp);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-serif-jp {
+  font-family: var(--font-serif-jp);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
