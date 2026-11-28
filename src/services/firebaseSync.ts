@@ -27,6 +27,7 @@ import { DEFAULT_FIREBASE_CONFIG, FirebaseConfig } from '../config/firebaseConfi
 import {
   ManualMockRecord,
   MockHistoryRecord,
+  QuizNoteEntry,
   SyncStatusInfo,
   UserProgress,
 } from '../types/app';
@@ -199,9 +200,24 @@ export function mergeUserProgress(
 
   const mergedSR = { ...(cloud.spacedRepetition || {}), ...(local.spacedRepetition || {}) };
 
+  const mergedNotes: Record<string, QuizNoteEntry> = { ...(cloud.quizNotes || {}) };
+  for (const [quizId, localNote] of Object.entries(local.quizNotes || {})) {
+    const cloudNote = mergedNotes[quizId];
+    if (!cloudNote) {
+      mergedNotes[quizId] = localNote;
+    } else {
+      const localTs = new Date(localNote.updatedAt || 0).getTime();
+      const cloudTs = new Date(cloudNote.updatedAt || 0).getTime();
+      if (localTs >= cloudTs) {
+        mergedNotes[quizId] = localNote;
+      }
+    }
+  }
+
   let finalHistory = mergedHistory;
   let finalBookmarks = mergedBookmarks;
   let finalSR = mergedSR;
+  let finalNotes = mergedNotes;
   if (validQuizIds && validQuizIds.length > 0) {
     const validSet = new Set(validQuizIds);
     finalHistory = Object.fromEntries(
@@ -210,6 +226,9 @@ export function mergeUserProgress(
     finalBookmarks = mergedBookmarks.filter((id) => validSet.has(id));
     finalSR = Object.fromEntries(
       Object.entries(mergedSR).filter(([id]) => validSet.has(id))
+    );
+    finalNotes = Object.fromEntries(
+      Object.entries(mergedNotes).filter(([id]) => validSet.has(id))
     );
   }
 
@@ -265,6 +284,7 @@ export function mergeUserProgress(
     history: finalHistory,
     bookmarks: finalBookmarks,
     bookmarksUpdatedAt: mergedBookmarksUpdatedAt,
+    quizNotes: finalNotes,
     streak: {
       current: streakCurrent,
       lastActiveDate: lastActiveDate || '',

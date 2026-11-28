@@ -37,6 +37,7 @@ import {
   resetSpacedRepetition,
   saveActiveSession,
   saveProgress,
+  saveQuizNote,
   saveThemePreference,
   toggleNewsBookmark,
   toggleNewsRead,
@@ -56,15 +57,24 @@ import {
   subscribeSyncStatus,
   subscribeToCloudProgress,
 } from './services/firebaseSync';
+import { FeedbackContextRef, FeedbackType } from './services/feedbackService';
+import {
+  AppTab,
+  AppUrlState,
+  LegalPageType,
+  ReferenceSearchMode,
+  ReferenceSubTab,
+  buildDocumentTitle,
+  parseAppUrl,
+  syncBrowserUrl,
+} from './utils/urlState';
 import { OverviewView } from './components/OverviewView';
 import { QuizView } from './components/QuizView';
 import { DailyNewsView } from './components/DailyNewsView';
 import { ReferenceView } from './components/ReferenceView';
 import { SettingsView } from './components/SettingsView';
 import { QuizPermalinkView } from './components/QuizPermalinkView';
-import { LegalPageType, LegalView } from './components/LegalView';
-
-type AppTab = 'overview' | 'quiz' | 'reference' | 'settings' | 'news';
+import { LegalView } from './components/LegalView';
 
 const TABS: Array<{ id: AppTab; label: string }> = [
   { id: 'overview', label: '概要・模試' },
@@ -75,42 +85,42 @@ const TABS: Array<{ id: AppTab; label: string }> = [
 ];
 
 export const App: React.FC = () => {
-  const [tab, setTab] = useState<AppTab>(() => {
-    if (typeof window !== 'undefined') {
-      const p = new URLSearchParams(window.location.search);
-      if (p.get('news')) return 'news';
-    }
-    return 'overview';
-  });
-  const [legalPage, setLegalPage] = useState<LegalPageType | null>(null);
+  const initialUrl = useMemo(
+    () => (typeof window !== 'undefined' ? parseAppUrl(window.location.search) : parseAppUrl('')),
+    []
+  );
+  const [tab, setTab] = useState<AppTab>(initialUrl.tab);
+  const [legalPage, setLegalPage] = useState<LegalPageType | null>(initialUrl.legalPage);
+  const [contactType, setContactType] = useState<FeedbackType | undefined>(initialUrl.contactType);
+  const [contactRef, setContactRef] = useState<FeedbackContextRef | null>(
+    initialUrl.contactRef || null
+  );
   const [progress, setProgress] = useState<UserProgress>(() => loadProgress());
   const progressRef = useRef<UserProgress>(progress);
   progressRef.current = progress;
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
   const [user, setUser] = useState<User | null>(null);
   const [syncInfo, setSyncInfo] = useState<SyncStatusInfo>(() => getSyncStatus());
-  const [highlightedFactId, setHighlightedFactId] = useState<string | null>(null);
+  const [highlightedFactId, setHighlightedFactId] = useState<string | null>(initialUrl.refFact);
+  const [refSub, setRefSub] = useState<ReferenceSubTab>(initialUrl.refSub);
+  const [refMode, setRefMode] = useState<ReferenceSearchMode>(initialUrl.refMode);
+  const [refCategory, setRefCategory] = useState<string>(initialUrl.refCategory);
+  const [refStage, setRefStage] = useState<string>(initialUrl.refStage);
+  const [refSearch, setRefSearch] = useState<string>(initialUrl.refSearch);
   const [quizPaused, setQuizPaused] = useState<boolean>(false);
   const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
 
   const [quizzes, setQuizzes] = useState<QuizQuestion[]>([]);
   const [facts, setFacts] = useState<FactItem[]>([]);
   const [dailyNewsIndex, setDailyNewsIndex] = useState<DailyNewsIndexItem[]>([]);
-  const [selectedNewsDate, setSelectedNewsDate] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      return new URLSearchParams(window.location.search).get('news');
-    }
-    return null;
-  });
-  const [newsViewMode, setNewsViewMode] = useState<'issue' | 'archive'>('issue');
+  const [selectedNewsDate, setSelectedNewsDate] = useState<string | null>(initialUrl.newsDate);
+  const [newsViewMode, setNewsViewMode] = useState<'issue' | 'archive'>(initialUrl.newsView);
   const [quizzesLoading, setQuizzesLoading] = useState<boolean>(true);
   const [factsLoading, setFactsLoading] = useState<boolean>(true);
   const [newsLoading, setNewsLoading] = useState<boolean>(true);
-  const [permalinkParam, setPermalinkParam] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const params = new URLSearchParams(window.location.search);
-    return params.get('q') || params.get('quizId');
-  });
+  const [permalinkParam, setPermalinkParam] = useState<string | null>(initialUrl.permalinkQuiz);
+  const isPopStateRef = useRef<boolean>(false);
+  const replaceUrlRef = useRef<boolean>(true);
 
   const quizMap = useMemo(() => buildQuizMap(quizzes), [quizzes]);
   const factMap = useMemo(() => buildFactMap(facts), [facts]);
@@ -119,6 +129,79 @@ export const App: React.FC = () => {
     if (!permalinkParam || quizzes.length === 0) return null;
     return findQuizByParam(quizzes, permalinkParam);
   }, [permalinkParam, quizzes]);
+
+  const urlState: AppUrlState = useMemo(
+    () => ({
+      tab,
+      legalPage,
+      permalinkQuiz: permalinkParam,
+      newsDate: selectedNewsDate,
+      newsView: newsViewMode,
+      refSub,
+      refMode,
+      refCategory,
+      refStage,
+      refFact: highlightedFactId,
+      refSearch,
+      contactType,
+      contactRef,
+    }),
+    [
+      tab,
+      legalPage,
+      permalinkParam,
+      selectedNewsDate,
+      newsViewMode,
+      refSub,
+      refMode,
+      refCategory,
+      refStage,
+      highlightedFactId,
+      refSearch,
+      contactType,
+      contactRef,
+    ]
+  );
+
+  useEffect(() => {
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+    } else {
+      syncBrowserUrl(urlState, replaceUrlRef.current);
+      replaceUrlRef.current = false;
+    }
+    const targetNewsDate = selectedNewsDate || dailyNewsIndex[0]?.date;
+    const newsItem = targetNewsDate
+      ? dailyNewsIndex.find((d) => d.date === targetNewsDate)
+      : undefined;
+    document.title = buildDocumentTitle(urlState, {
+      newsTitle: newsItem ? `${newsItem.date} ${newsItem.featureTitle || newsItem.title}` : undefined,
+      quizNum: permalinkTarget?.sequentialNumber,
+      quizCategory: permalinkTarget?.quiz.category,
+    });
+  }, [urlState, dailyNewsIndex, selectedNewsDate, permalinkTarget]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseAppUrl(window.location.search);
+      isPopStateRef.current = true;
+      setTab(parsed.tab);
+      setLegalPage(parsed.legalPage);
+      setContactType(parsed.contactType);
+      setContactRef(parsed.contactRef || null);
+      setPermalinkParam(parsed.permalinkQuiz);
+      setSelectedNewsDate(parsed.newsDate);
+      setNewsViewMode(parsed.newsView);
+      setRefSub(parsed.refSub);
+      setRefMode(parsed.refMode);
+      setRefCategory(parsed.refCategory);
+      setRefStage(parsed.refStage);
+      setHighlightedFactId(parsed.refFact);
+      setRefSearch(parsed.refSearch);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -459,6 +542,44 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleSaveQuizNote = (quizId: string, text: string) => {
+    setProgress((prev) => {
+      const next = saveQuizNote(quizId, text, prev);
+      syncAfterUpdate(next, user);
+      return next;
+    });
+  };
+
+  const handleReportQuiz = (quiz: QuizQuestion) => {
+    setPermalinkParam(null);
+    setContactType('content_error');
+    setContactRef({
+      type: 'quiz',
+      id: quiz.id,
+      label: `${quiz.category}・${quiz.sourceSection}`,
+    });
+    setLegalPage('contact');
+  };
+
+  const handleReportIssue = (date: string, title: string) => {
+    setPermalinkParam(null);
+    setContactType('content_error');
+    setContactRef({
+      type: 'news',
+      id: date,
+      label: `${date} ${title.slice(0, 40)}`,
+    });
+    setLegalPage('contact');
+  };
+
+  const openLegalPage = (page: LegalPageType) => {
+    if (page !== 'contact') {
+      setContactType(undefined);
+      setContactRef(null);
+    }
+    setLegalPage(page);
+  };
+
   const headerSyncLabel = !user
     ? 'ローカル保存'
     : syncInfo.state === 'syncing'
@@ -489,7 +610,7 @@ export const App: React.FC = () => {
               演習・論点辞書・模試記録
             </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="no-print flex items-center gap-3">
             <span className="text-xs text-[var(--dim)]">{headerSyncLabel}</span>
             <button
               type="button"
@@ -505,7 +626,7 @@ export const App: React.FC = () => {
 
         {/* タブナビゲーション */}
         {!permalinkTarget && !legalPage && (
-          <nav className="max-w-5xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto border-t border-[var(--border)]">
+          <nav className="no-print max-w-5xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto border-t border-[var(--border)]">
             {TABS.map((t) => {
               const active = tab === t.id;
               return (
@@ -530,7 +651,7 @@ export const App: React.FC = () => {
       {/* メインコンテンツ */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
         {noticeBanner && (
-          <div className="mb-5 px-4 py-2.5 border border-[var(--border-strong)] bg-[var(--surface)] rounded-[4px] text-xs flex items-center justify-between gap-2">
+          <div className="no-print mb-5 px-4 py-2.5 border border-[var(--border-strong)] bg-[var(--surface)] rounded-[4px] text-xs flex items-center justify-between gap-2">
             <span>{noticeBanner}</span>
             <button
               type="button"
@@ -545,8 +666,15 @@ export const App: React.FC = () => {
         {legalPage ? (
           <LegalView
             page={legalPage}
-            onSelectPage={setLegalPage}
-            onClose={() => setLegalPage(null)}
+            onSelectPage={openLegalPage}
+            onClose={() => {
+              setLegalPage(null);
+              setContactType(undefined);
+              setContactRef(null);
+            }}
+            initialContactType={contactType}
+            initialContactRef={contactRef}
+            onClearContactRef={() => setContactRef(null)}
           />
         ) : permalinkParam && quizzesLoading ? (
           <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-6 text-sm text-[var(--dim)]">
@@ -558,17 +686,18 @@ export const App: React.FC = () => {
             sequentialNumber={permalinkTarget.sequentialNumber}
             categoryNumber={permalinkTarget.categoryNumber}
             factMap={factMap}
+            quizNotes={progress.quizNotes}
+            onSaveNote={handleSaveQuizNote}
+            onReportQuiz={handleReportQuiz}
             onGoHome={() => {
-              const cleanUrl = `${window.location.origin}${window.location.pathname}`;
-              window.history.pushState({}, '', cleanUrl);
               setPermalinkParam(null);
               setTab('overview');
             }}
             onJumpToFact={(fid) => {
-              const cleanUrl = `${window.location.origin}${window.location.pathname}`;
-              window.history.pushState({}, '', cleanUrl);
               setPermalinkParam(null);
               setHighlightedFactId(fid);
+              setRefSub('dictionary');
+              setRefMode('facts');
               setTab('reference');
             }}
           />
@@ -621,8 +750,12 @@ export const App: React.FC = () => {
                 onCompleteMock={handleCompleteMock}
                 onJumpToFact={(fid) => {
                   setHighlightedFactId(fid);
+                  setRefSub('dictionary');
+                  setRefMode('facts');
                   setTab('reference');
                 }}
+                onSaveNote={handleSaveQuizNote}
+                onReportQuiz={handleReportQuiz}
               />
             )}
 
@@ -653,6 +786,7 @@ export const App: React.FC = () => {
                 onPracticeRelated={(ids, label) =>
                   startSpecificQuizzes(ids, label, 'newsRelated')
                 }
+                onReportIssue={handleReportIssue}
               />
             )}
 
@@ -664,6 +798,19 @@ export const App: React.FC = () => {
                 facts={facts}
                 loading={quizzesLoading || factsLoading}
                 highlightedFactId={highlightedFactId}
+                initialSubTab={refSub}
+                initialSearchMode={refMode}
+                initialCategoryFilter={refCategory}
+                initialStageFilter={refStage}
+                initialSearch={refSearch}
+                onUrlFilterChange={(patch) => {
+                  if (patch.refSearch !== undefined) replaceUrlRef.current = true;
+                  if (patch.refSub !== undefined) setRefSub(patch.refSub);
+                  if (patch.refMode !== undefined) setRefMode(patch.refMode);
+                  if (patch.refCategory !== undefined) setRefCategory(patch.refCategory);
+                  if (patch.refStage !== undefined) setRefStage(patch.refStage);
+                  if (patch.refSearch !== undefined) setRefSearch(patch.refSearch);
+                }}
                 onClearHighlight={() => setHighlightedFactId(null)}
                 onPracticeQuizzes={startSpecificQuizzes}
                 onResetQuizProgress={(qid) => {
@@ -684,6 +831,7 @@ export const App: React.FC = () => {
                   }
                   return res.cleanedCount;
                 }}
+                onSaveNote={handleSaveQuizNote}
               />
             )}
 
@@ -704,30 +852,37 @@ export const App: React.FC = () => {
       </main>
 
       {/* フッター */}
-      <footer className="border-t border-[var(--border)] bg-[var(--surface)] mt-8">
+      <footer className="no-print border-t border-[var(--border)] bg-[var(--surface)] mt-8">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--dim)]">
           <span>ニュース検定 総合学習帳（個人制作・非公式学習ツール）</span>
           <div className="flex flex-wrap gap-4">
             <button
               type="button"
-              onClick={() => setLegalPage('about')}
+              onClick={() => openLegalPage('about')}
               className="hover:text-[var(--text)] hover:underline cursor-pointer"
             >
               このサイトについて
             </button>
             <button
               type="button"
-              onClick={() => setLegalPage('privacy')}
+              onClick={() => openLegalPage('privacy')}
               className="hover:text-[var(--text)] hover:underline cursor-pointer"
             >
               プライバシーポリシー
             </button>
             <button
               type="button"
-              onClick={() => setLegalPage('disclaimer')}
+              onClick={() => openLegalPage('disclaimer')}
               className="hover:text-[var(--text)] hover:underline cursor-pointer"
             >
               免責事項・利用規約
+            </button>
+            <button
+              type="button"
+              onClick={() => openLegalPage('contact')}
+              className="hover:text-[var(--text)] hover:underline cursor-pointer"
+            >
+              お問い合わせ
             </button>
           </div>
         </div>

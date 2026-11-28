@@ -1,5 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bookmark, Check, ChevronLeft, ChevronRight, Copy, Maximize2, RotateCcw, Search, X } from 'lucide-react';
+import {
+  Bookmark,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Flag,
+  Maximize2,
+  Printer,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react';
 import { dataUrl, loadDailyNewsIssue } from '../data/dataLoader';
 import {
   DailyNewsIndexItem,
@@ -22,6 +34,7 @@ interface DailyNewsViewProps {
   onToggleRead: (dateKey: string) => void;
   onToggleBookmark: (dateKey: string) => void;
   onPracticeRelated: (quizIds: string[], label: string) => void;
+  onReportIssue: (date: string, title: string) => void;
 }
 
 function formatDateHeading(iso: string, weekday?: string): string {
@@ -59,6 +72,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
   onToggleRead,
   onToggleBookmark,
   onPracticeRelated,
+  onReportIssue,
 }) => {
   const latestDate = indexList[0]?.date || null;
   const activeDate = selectedDate || latestDate;
@@ -74,13 +88,13 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
   // 予想問題の解答状態（問題番号 -> 選択した記号・確定状態）
   const [qSelections, setQSelections] = useState<Record<number, string>>({});
   const [qRevealed, setQRevealed] = useState<Record<number, boolean>>({});
-  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   useEffect(() => {
     setSummaryCatFilter('すべて');
     setQSelections({});
     setQRevealed({});
-    setLightbox(null);
+    setLightboxIndex(null);
     if (!activeDate || viewMode !== 'issue') return;
     let mounted = true;
     setIssueLoading(true);
@@ -101,14 +115,54 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
     };
   }, [activeDate, viewMode]);
 
+  const galleryItems = useMemo(() => {
+    if (!issue) return [];
+    const list: Array<{ src: string; alt: string; caption: string }> = [];
+    if (issue.headerImage) {
+      list.push({
+        src: dataUrl(issue.headerImage),
+        alt: issue.headerImageAlt || issue.title,
+        caption: issue.featureTitle || issue.title,
+      });
+    }
+    for (const sec of issue.summarySections || []) {
+      for (const item of sec.items || []) {
+        if (item.image) {
+          list.push({
+            src: dataUrl(item.image),
+            alt: item.imageAlt || sec.category,
+            caption: `${sec.category}・${item.imageAlt || '図解'}`,
+          });
+        }
+      }
+    }
+    return list;
+  }, [issue]);
+
+  const openLightboxBySrc = (src: string) => {
+    const idx = galleryItems.findIndex((g) => g.src === src);
+    setLightboxIndex(idx >= 0 ? idx : 0);
+  };
+
   useEffect(() => {
-    if (!lightbox) return;
+    if (lightboxIndex === null) return;
+    const total = galleryItems.length;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightbox(null);
+      if (e.key === 'Escape') {
+        setLightboxIndex(null);
+      } else if (e.key === 'ArrowLeft' && total > 1) {
+        e.preventDefault();
+        setLightboxIndex((prev) => (prev === null ? null : (prev - 1 + total) % total));
+      } else if (e.key === 'ArrowRight' && total > 1) {
+        e.preventDefault();
+        setLightboxIndex((prev) => (prev === null ? null : (prev + 1) % total));
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightbox]);
+  }, [lightboxIndex, galleryItems.length]);
+
+  const lightboxItem = lightboxIndex !== null ? galleryItems[lightboxIndex] || null : null;
 
   const readSet = useMemo(() => new Set(progress.readNewsIds || []), [progress.readNewsIds]);
   const bookmarkSet = useMemo(
@@ -138,7 +192,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
   }, [indexList, archiveQuery, onlyUnread, onlySaved, readSet, bookmarkSet]);
 
   const handleCopyLink = async (date: string) => {
-    const url = `${window.location.origin}${window.location.pathname}?news=${encodeURIComponent(date)}`;
+    const url = `${window.location.origin}${window.location.pathname}?tab=news&news=${encodeURIComponent(date)}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopiedDate(date);
@@ -175,7 +229,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
   return (
     <div className="space-y-6">
       {/* 上部ナビ：最新号／指定日号 vs バックナンバー別ページ切替 */}
-      <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="no-print border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -375,7 +429,15 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
               <h2 className="font-serif-jp text-xl sm:text-2xl font-bold">{issue.title}</h2>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="no-print flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[var(--border)] rounded-[4px] text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                この号を印刷
+              </button>
               <button
                 type="button"
                 onClick={() => void handleCopyLink(issue.date)}
@@ -420,12 +482,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
             <figure className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-3 space-y-2">
               <button
                 type="button"
-                onClick={() =>
-                  setLightbox({
-                    src: dataUrl(issue.headerImage!),
-                    alt: issue.headerImageAlt || issue.title,
-                  })
-                }
+                onClick={() => openLightboxBySrc(dataUrl(issue.headerImage!))}
                 className="group relative block w-full overflow-hidden rounded-[4px] border border-[var(--border)] bg-[var(--surface-alt)] cursor-pointer"
               >
                 <img
@@ -438,13 +495,8 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                 <span>本日の特集見出し：{issue.featureTitle || issue.title}</span>
                 <button
                   type="button"
-                  onClick={() =>
-                    setLightbox({
-                      src: dataUrl(issue.headerImage!),
-                      alt: issue.headerImageAlt || issue.title,
-                    })
-                  }
-                  className="inline-flex items-center gap-1 hover:text-[var(--text)] cursor-pointer"
+                  onClick={() => openLightboxBySrc(dataUrl(issue.headerImage!))}
+                  className="no-print inline-flex items-center gap-1 hover:text-[var(--text)] cursor-pointer"
                 >
                   <Maximize2 className="w-3 h-3" />
                   画像を拡大
@@ -457,7 +509,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
           <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
               <h3 className="font-serif-jp text-lg sm:text-xl font-bold">今日のニュースまとめ</h3>
-              <div className="flex flex-wrap gap-1.5 text-xs">
+              <div className="no-print flex flex-wrap gap-1.5 text-xs">
                 {['すべて', ...issue.categories].map((cat) => (
                   <button
                     key={cat}
@@ -489,8 +541,8 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                           key={idx}
                           className={
                             item.image
-                              ? 'p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-start'
-                              : 'p-4 space-y-1.5'
+                              ? 'print-avoid-break p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-start'
+                              : 'print-avoid-break p-4 space-y-1.5'
                           }
                         >
                           <div
@@ -509,12 +561,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                             <div className="md:col-span-5">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setLightbox({
-                                    src: dataUrl(item.image!),
-                                    alt: item.imageAlt || sec.category,
-                                  })
-                                }
+                                onClick={() => openLightboxBySrc(dataUrl(item.image!))}
                                 className="group block w-full text-left cursor-pointer space-y-1"
                               >
                                 <img
@@ -523,7 +570,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                                   loading="lazy"
                                   className="w-full aspect-video object-cover rounded-[4px] border border-[var(--border)] group-hover:border-[var(--border-strong)] bg-[var(--surface-alt)]"
                                 />
-                                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--dim)] group-hover:text-[var(--text)]">
+                                <span className="no-print inline-flex items-center gap-1 text-[11px] text-[var(--dim)] group-hover:text-[var(--text)]">
                                   <Maximize2 className="w-3 h-3" />
                                   図解を拡大表示
                                 </span>
@@ -573,9 +620,14 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
           {/* 第3部：予想問題（インタラクティブ演習） */}
           {issue.practiceQuestions.length > 0 && (
             <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 sm:p-6 space-y-5">
-              <div className="border-b border-[var(--border)] pb-3 flex items-baseline justify-between">
-                <h3 className="font-serif-jp text-lg sm:text-xl font-bold">今日の予想問題</h3>
-                <span className="text-xs text-[var(--dim)]">選択肢を選んで答え合わせできます</span>
+              <div className="border-b border-[var(--border)] pb-3 space-y-1">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="font-serif-jp text-lg sm:text-xl font-bold">今日の予想問題</h3>
+                  <span className="text-xs text-[var(--dim)]">選択肢を選んで答え合わせできます</span>
+                </div>
+                <p className="text-[11px] text-[var(--dim)]">
+                  ※本コーナーは時事ニュースの読解力・確認を目的とした練習問題のため、解答履歴・正答率には記録されません（何度でも解き直せます）。
+                </p>
               </div>
 
               <div className="space-y-6">
@@ -676,7 +728,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
 
           {/* 第4部：収録881問との関連演習 */}
           {relatedMatch.quizzes.length > 0 && (
-            <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 flex flex-wrap items-center justify-between gap-4">
+            <section className="no-print border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1.5">
                 <div className="text-sm font-bold">この記事の内容に関連する収録問題</div>
                 {relatedMatch.matchedKeywords.length > 0 && (
@@ -708,24 +760,74 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
             </section>
           )}
 
+          {/* 誤字・内容誤り報告 */}
+          <div className="no-print border border-[var(--border)] bg-[var(--surface)] rounded-[4px] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--dim)]">
+            <span>この記事・予想問題に誤字や記載の誤りを見つけた場合</span>
+            <button
+              type="button"
+              onClick={() => onReportIssue(issue.date, issue.featureTitle || issue.title)}
+              className="inline-flex items-center gap-1 text-[var(--text)] hover:text-[var(--accent)] underline cursor-pointer"
+            >
+              <Flag className="w-3.5 h-3.5" />
+              この記事の誤字・内容を報告
+            </button>
+          </div>
+
           <AdSlot placement="reference" />
         </div>
       )}
 
-      {/* 画像拡大モーダル（ライトボックス） */}
-      {lightbox && (
+      {/* 画像拡大モーダル（前後送り付きライトボックス） */}
+      {lightboxItem && lightboxIndex !== null && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={lightbox.alt}
-          onClick={() => setLightbox(null)}
-          className="fixed inset-0 z-50 bg-black/80 p-4 sm:p-8 flex flex-col items-center justify-center gap-3"
+          aria-label={lightboxItem.alt}
+          onClick={() => setLightboxIndex(null)}
+          className="no-print fixed inset-0 z-50 bg-black/85 p-4 sm:p-8 flex flex-col items-center justify-center gap-3"
         >
-          <div className="w-full max-w-5xl flex justify-end">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-5xl flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div className="flex items-center gap-2">
+              {galleryItems.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightboxIndex((prev) =>
+                        prev === null ? null : (prev - 1 + galleryItems.length) % galleryItems.length
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium bg-[var(--surface)] text-[var(--text)] border border-[var(--border-strong)] rounded-[4px] cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    前の画像
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightboxIndex((prev) =>
+                        prev === null ? null : (prev + 1) % galleryItems.length
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium bg-[var(--surface)] text-[var(--text)] border border-[var(--border-strong)] rounded-[4px] cursor-pointer"
+                  >
+                    次の画像
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+              <span className="text-white/90 tabular-nums px-2">
+                {lightboxIndex + 1} / {galleryItems.length}
+              </span>
+            </div>
+
             <button
               type="button"
-              onClick={() => setLightbox(null)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[var(--surface)] text-[var(--text)] border border-[var(--border-strong)] rounded-[4px] cursor-pointer"
+              onClick={() => setLightboxIndex(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium bg-[var(--surface)] text-[var(--text)] border border-[var(--border-strong)] rounded-[4px] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
               閉じる（Esc）
@@ -736,11 +838,14 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
             className="max-w-5xl flex flex-col items-center gap-2"
           >
             <img
-              src={lightbox.src}
-              alt={lightbox.alt}
-              className="max-h-[80vh] max-w-[92vw] w-auto h-auto object-contain rounded-[4px] border border-[var(--border)] bg-[var(--surface)]"
+              src={lightboxItem.src}
+              alt={lightboxItem.alt}
+              className="max-h-[78vh] max-w-[92vw] w-auto h-auto object-contain rounded-[4px] border border-[var(--border)] bg-[var(--surface)]"
             />
-            <div className="text-xs text-white/90 text-center px-2">{lightbox.alt}</div>
+            <div className="text-xs text-white/90 text-center px-2">
+              {lightboxItem.caption}
+              {galleryItems.length > 1 ? '（← / → キーで切替）' : ''}
+            </div>
           </div>
         </div>
       )}

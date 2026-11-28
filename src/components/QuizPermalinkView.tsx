@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronLeft, Copy, RotateCcw } from 'lucide-react';
-import { FactItem, OptionKey, QuizQuestion } from '../types/app';
+import { Check, ChevronLeft, Copy, Flag, RotateCcw, StickyNote } from 'lucide-react';
+import { FactItem, OptionKey, QuizNoteEntry, QuizQuestion } from '../types/app';
 import { shuffleWithSeed } from '../utils/prng';
 import { isAnswerFullyCorrect } from '../utils/storage';
 import { AdSlot } from './AdSlot';
@@ -10,6 +10,9 @@ interface QuizPermalinkViewProps {
   sequentialNumber: number;
   categoryNumber: number;
   factMap: Map<string, FactItem>;
+  quizNotes?: Record<string, QuizNoteEntry>;
+  onSaveNote: (quizId: string, text: string) => void;
+  onReportQuiz: (quiz: QuizQuestion) => void;
   onGoHome: () => void;
   onJumpToFact: (factId: string) => void;
 }
@@ -19,12 +22,26 @@ export const QuizPermalinkView: React.FC<QuizPermalinkViewProps> = ({
   sequentialNumber,
   categoryNumber,
   factMap,
+  quizNotes,
+  onSaveNote,
+  onReportQuiz,
   onGoHome,
   onJumpToFact,
 }) => {
   const [selected, setSelected] = useState<OptionKey[]>([]);
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const existingNote = quizNotes?.[quiz.id]?.text || '';
+  const [noteOpen, setNoteOpen] = useState<boolean>(Boolean(existingNote));
+  const [noteDraft, setNoteDraft] = useState<string>(existingNote);
+  const [noteSaved, setNoteSaved] = useState<boolean>(false);
+
+  useEffect(() => {
+    const next = quizNotes?.[quiz.id]?.text || '';
+    setNoteDraft(next);
+    setNoteOpen(Boolean(next));
+    setNoteSaved(false);
+  }, [quiz.id]);
 
   const displayedOptions = useMemo(() => {
     const seed = quiz.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) + 2026;
@@ -227,6 +244,61 @@ export const QuizPermalinkView: React.FC<QuizPermalinkViewProps> = ({
             <AdSlot placement="explanation" className="mt-2" />
           </div>
         )}
+
+        {/* 自分用メモ（付箋）＆誤り報告 */}
+        <div className="no-print pt-3 border-t border-[var(--border)] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setNoteOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border rounded-[4px] cursor-pointer ${
+                existingNote
+                  ? 'border-[var(--info)] text-[var(--info)] bg-[var(--info-soft)]/50'
+                  : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+              }`}
+            >
+              <StickyNote className="w-3.5 h-3.5" />
+              {existingNote ? '自分用メモ（保存済）' : noteOpen ? 'メモを閉じる' : '自分用メモを書く'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onReportQuiz(quiz)}
+              className="inline-flex items-center gap-1 text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+            >
+              <Flag className="w-3.5 h-3.5" />
+              誤字・内容の誤りを報告
+            </button>
+          </div>
+
+          {noteOpen && (
+            <div className="p-3 border border-[var(--border)] bg-[var(--bg)] rounded-[4px] space-y-2">
+              <textarea
+                rows={2}
+                value={noteDraft}
+                onChange={(e) => {
+                  setNoteDraft(e.target.value);
+                  setNoteSaved(false);
+                }}
+                placeholder="この問題の覚え方や間違えたポイントを記録（同期対応・空欄保存で削除）"
+                className="w-full px-2.5 py-1.5 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--surface)]"
+              />
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[var(--ok)]">{noteSaved ? 'メモを保存しました' : ''}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveNote(quiz.id, noteDraft);
+                    setNoteSaved(true);
+                  }}
+                  className="px-3 py-1 bg-[var(--text)] text-[var(--bg)] rounded-[4px] cursor-pointer"
+                >
+                  メモを保存
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </article>
     </div>
   );

@@ -3,10 +3,12 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'public', 'data');
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 
 function parseArgs(argv) {
   const args = {};
@@ -307,12 +309,75 @@ function runGdriveJson(args) {
   }
 }
 
-function normalizeExt(rawExt) {
-  const lower = rawExt.toLowerCase();
-  return lower === 'jpeg' ? 'jpg' : lower;
+function escapeXml(str) {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
-function attachAndSaveImages(issue, imageCandidates, outDir, { force, acquireFile }) {
+function updateSitemap(sortedIndex, publicDir = PUBLIC_DIR) {
+  const rawBase = process.env.SITE_BASE_URL || 'https://naisanankuru135-max.github.io/news-kentei-app/';
+  const baseUrl = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const today = new Date().toISOString().slice(0, 10);
+  const latestNewsDate = sortedIndex[0]?.date || today;
+
+  const entries = [
+    { loc: baseUrl, lastmod: latestNewsDate, changefreq: 'daily', priority: '1.0' },
+    { loc: `${baseUrl}?tab=quiz`, lastmod: today, changefreq: 'weekly', priority: '0.8' },
+    { loc: `${baseUrl}?tab=reference`, lastmod: today, changefreq: 'weekly', priority: '0.8' },
+    { loc: `${baseUrl}?tab=news`, lastmod: latestNewsDate, changefreq: 'daily', priority: '0.9' },
+    { loc: `${baseUrl}?tab=news&view=archive`, lastmod: latestNewsDate, changefreq: 'daily', priority: '0.7' },
+    { loc: `${baseUrl}?page=about`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
+    { loc: `${baseUrl}?page=privacy`, lastmod: today, changefreq: 'monthly', priority: '0.4' },
+    { loc: `${baseUrl}?page=disclaimer`, lastmod: today, changefreq: 'monthly', priority: '0.4' },
+    { loc: `${baseUrl}?page=contact`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
+  ];
+
+  for (const item of sortedIndex) {
+    if (!item?.date) continue;
+    entries.push({
+      loc: `${baseUrl}?tab=news&news=${encodeURIComponent(item.date)}`,
+      lastmod: item.date,
+      changefreq: 'monthly',
+      priority: '0.7',
+    });
+  }
+
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...entries.map(
+      (u) =>
+        `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${escapeXml(u.lastmod)}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
+    ),
+    '</urlset>',
+    '',
+  ];
+
+  fs.mkdirSync(publicDir, { recursive: true });
+  fs.writeFileSync(path.join(publicDir, 'sitemap.xml'), lines.join('\n'), 'utf8');
+}
+
+function removeStaleLegacyImages(imageDir, baseName) {
+  for (const ext of ['jpg', 'jpeg', 'png']) {
+    const legacyPath = path.join(imageDir, `${baseName}.${ext}`);
+    if (fs.existsSync(legacyPath)) {
+      fs.unlinkSync(legacyPath);
+    }
+  }
+}
+
+async function convertSourceToWebp(sourcePath, destPath) {
+  await sharp(sourcePath)
+    .resize({ width: 1600, withoutEnlargement: true })
+    .webp({ quality: 82 })
+    .toFile(destPath);
+}
+
+async function attachAndSaveImages(issue, imageCandidates, outDir, { force, acquireFile, tmpDir }) {
   const imageDir = path.join(outDir, 'news', 'images', issue.date);
   const validCandidates = imageCandidates.filter((c) => /\.(jpg|jpeg|png|webp)$/i.test(c.name));
   if (validCandidates.length === 0) return { hasHeader: false, itemCount: 0 };
@@ -323,15 +388,27 @@ function attachAndSaveImages(issue, imageCandidates, outDir, { force, acquireFil
   let itemCount = 0;
   const flatItems = issue.summarySections.flatMap((sec) => sec.items);
 
+  const materializeWebp = async (candidate, baseName) => {
+    const destFile = `${baseName}.webp`;
+    const destPath = path.join(imageDir, destFile);
+    if (force || !fs.existsSync(destPath) || fs.statSync(destPath).size === 0) {
+      if (candidate.localPath) {
+        await convertSourceToWebp(candidate.localPath, destPath);
+      } else {
+        const tmpRaw = path.join(tmpDir, `${issue.date}-${baseName}-${candidate.name}`);
+        acquireFile(candidate, tmpRaw);
+        await convertSourceToWebp(tmpRaw, destPath);
+        if (fs.existsSync(tmpRaw)) fs.unlinkSync(tmpRaw);
+      }
+    }
+    removeStaleLegacyImages(imageDir, baseName);
+    return destFile;
+  };
+
   for (const candidate of validCandidates) {
     const headerMatch = candidate.name.match(/^00(?:[_-]header)?(?:[_-](.+))?\.(jpg|jpeg|png|webp)$/i);
     if (headerMatch) {
-      const ext = normalizeExt(headerMatch[2]);
-      const destFile = `00-header.${ext}`;
-      const destPath = path.join(imageDir, destFile);
-      if (force || !fs.existsSync(destPath) || fs.statSync(destPath).size === 0) {
-        acquireFile(candidate, destPath);
-      }
+      const destFile = await materializeWebp(candidate, '00-header');
       issue.headerImage = `news/images/${issue.date}/${destFile}`;
       issue.headerImageAlt = headerMatch[1]
         ? `${issue.date} 見出し画像：${headerMatch[1].replace(/[_-]+/g, ' ')}`
@@ -347,13 +424,8 @@ function attachAndSaveImages(issue, imageCandidates, outDir, { force, acquireFil
       const target = flatItems[num - 1];
       if (!target) continue;
 
-      const ext = normalizeExt(itemMatch[3]);
       const padded = String(num).padStart(2, '0');
-      const destFile = `${padded}.${ext}`;
-      const destPath = path.join(imageDir, destFile);
-      if (force || !fs.existsSync(destPath) || fs.statSync(destPath).size === 0) {
-        acquireFile(candidate, destPath);
-      }
+      const destFile = await materializeWebp(candidate, padded);
       target.image = `news/images/${issue.date}/${destFile}`;
       target.imageAlt = `${itemMatch[2].replace(/[_-]+/g, ' ')} 図解`;
       itemCount += 1;
@@ -385,7 +457,7 @@ function downloadDriveFile(candidate, destPath) {
   sleepMs(250);
 }
 
-function syncDriveFolderEntries(entries, outDir, force, tmpDir) {
+async function syncDriveFolderEntries(entries, outDir, force, tmpDir) {
   const mdFiles = entries.filter((item) => /^\d{4}-\d{2}-\d{2}-news\.md$/i.test(item?.name || ''));
   if (mdFiles.length === 0) return [];
 
@@ -397,16 +469,17 @@ function syncDriveFolderEntries(entries, outDir, force, tmpDir) {
     downloadDriveFile(file, mdDest);
     const md = fs.readFileSync(mdDest, 'utf8');
     const issue = parseNewsMarkdown(md, file.name);
-    const imgStats = attachAndSaveImages(issue, imageCandidates, outDir, {
+    const imgStats = await attachAndSaveImages(issue, imageCandidates, outDir, {
       force,
       acquireFile: downloadDriveFile,
+      tmpDir,
     });
     parsedIssues.push({ issue, imgStats });
   }
   return parsedIssues;
 }
 
-function fetchFromGdrive({ folderId, outDir, force }) {
+async function fetchFromGdrive({ folderId, outDir, force }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdrive-news-'));
   try {
     if (folderId) {
@@ -415,7 +488,7 @@ function fetchFromGdrive({ folderId, outDir, force }) {
         console.log(`No files found in Google Drive folder ${folderId}.`);
         return [];
       }
-      return syncDriveFolderEntries(folderEntries, outDir, force, tmpDir);
+      return await syncDriveFolderEntries(folderEntries, outDir, force, tmpDir);
     }
 
     const searchResults = runGdriveJson(['readonly', 'search', '--name-contains', '-news.md']);
@@ -452,9 +525,10 @@ function fetchFromGdrive({ folderId, outDir, force }) {
       }
 
       const imageCandidates = siblingEntries.filter((item) => /\.(jpg|jpeg|png|webp)$/i.test(item?.name || ''));
-      const imgStats = attachAndSaveImages(issue, imageCandidates, outDir, {
+      const imgStats = await attachAndSaveImages(issue, imageCandidates, outDir, {
         force,
         acquireFile: downloadDriveFile,
+        tmpDir,
       });
       parsedIssues.push({ issue, imgStats });
     }
@@ -464,10 +538,63 @@ function fetchFromGdrive({ folderId, outDir, force }) {
   }
 }
 
-function main() {
+async function optimizeLocalExistingIssues(outDir) {
+  const indexPath = path.join(outDir, 'daily_news_index.json');
+  const newsDir = path.join(outDir, 'news');
+  if (!fs.existsSync(indexPath) || !fs.existsSync(newsDir)) return [];
+
+  const indexList = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+  const updatedIssues = [];
+
+  for (const entry of indexList) {
+    if (!entry?.date) continue;
+    const issuePath = path.join(newsDir, `${entry.date}.json`);
+    if (!fs.existsSync(issuePath)) continue;
+    const issue = JSON.parse(fs.readFileSync(issuePath, 'utf8'));
+    const imageDir = path.join(newsDir, 'images', issue.date);
+
+    const convertRelPath = async (rel) => {
+      if (!rel) return rel;
+      const baseName = path.basename(rel, path.extname(rel));
+      const webpFile = `${baseName}.webp`;
+      const webpPath = path.join(imageDir, webpFile);
+      const srcPath = path.join(outDir, rel);
+      if (fs.existsSync(srcPath) && srcPath !== webpPath) {
+        await convertSourceToWebp(srcPath, webpPath);
+      }
+      removeStaleLegacyImages(imageDir, baseName);
+      return fs.existsSync(webpPath) ? `news/images/${issue.date}/${webpFile}` : rel;
+    };
+
+    if (issue.headerImage) {
+      issue.headerImage = await convertRelPath(issue.headerImage);
+    }
+    for (const sec of issue.summarySections || []) {
+      for (const item of sec.items || []) {
+        if (item.image) {
+          item.image = await convertRelPath(item.image);
+        }
+      }
+    }
+    updatedIssues.push(issue);
+  }
+  return updatedIssues;
+}
+
+async function main() {
   const args = parseArgs(process.argv.slice(2));
   const outDir = args['out-dir'] ? path.resolve(args['out-dir']) : DEFAULT_OUT_DIR;
   const force = args.force === 'true';
+
+  if (args['optimize-local'] === 'true') {
+    const updatedIssues = await optimizeLocalExistingIssues(outDir);
+    const index = writeIssuesToOutDir(updatedIssues, outDir);
+    if (outDir === DEFAULT_OUT_DIR) {
+      updateSitemap(index, PUBLIC_DIR);
+    }
+    console.log(`Optimized ${updatedIssues.length} local issue(s) to WebP & updated sitemap.xml.`);
+    return;
+  }
 
   const syncedResults = [];
   if (args.file) {
@@ -475,9 +602,10 @@ function main() {
     const md = fs.readFileSync(filePath, 'utf8');
     const issue = parseNewsMarkdown(md, path.basename(filePath));
     const candidates = collectLocalImageCandidates(path.dirname(filePath));
-    const imgStats = attachAndSaveImages(issue, candidates, outDir, {
+    const imgStats = await attachAndSaveImages(issue, candidates, outDir, {
       force,
       acquireFile: copyLocalFile,
+      tmpDir: os.tmpdir(),
     });
     syncedResults.push({ issue, imgStats });
   } else if (args.dir) {
@@ -494,16 +622,17 @@ function main() {
         if (entry.isFile() && /^\d{4}-\d{2}-\d{2}-news\.md$/i.test(entry.name)) {
           const md = fs.readFileSync(path.join(subDir, entry.name), 'utf8');
           const issue = parseNewsMarkdown(md, entry.name);
-          const imgStats = attachAndSaveImages(issue, candidates, outDir, {
+          const imgStats = await attachAndSaveImages(issue, candidates, outDir, {
             force,
             acquireFile: copyLocalFile,
+            tmpDir: os.tmpdir(),
           });
           syncedResults.push({ issue, imgStats });
         }
       }
     }
   } else {
-    syncedResults.push(...fetchFromGdrive({ folderId: args['folder-id'], outDir, force }));
+    syncedResults.push(...(await fetchFromGdrive({ folderId: args['folder-id'], outDir, force })));
   }
 
   if (syncedResults.length === 0) {
@@ -513,6 +642,9 @@ function main() {
 
   const issues = syncedResults.map((r) => r.issue);
   const index = writeIssuesToOutDir(issues, outDir);
+  if (outDir === DEFAULT_OUT_DIR) {
+    updateSitemap(index, PUBLIC_DIR);
+  }
   console.log(`Synced ${issues.length} issue(s) -> total archive issues: ${index.length}`);
   for (const { issue: iss, imgStats } of syncedResults) {
     console.log(
@@ -524,5 +656,8 @@ function main() {
 const isCli =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isCli) {
-  main();
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 }

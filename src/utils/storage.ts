@@ -5,6 +5,7 @@ import {
   MockHistoryRecord,
   OptionKey,
   QuizMode,
+  QuizNoteEntry,
   QuizQuestion,
   ResumeSession,
   SpacedRepetitionItem,
@@ -18,6 +19,7 @@ const KNOWN_KEYS = new Set([
   'history',
   'bookmarks',
   'bookmarksUpdatedAt',
+  'quizNotes',
   'streak',
   'dailyGoal',
   'activityHistory',
@@ -70,6 +72,7 @@ export function getDefaultProgress(): UserProgress {
   return {
     history: {},
     bookmarks: [],
+    quizNotes: {},
     streak: {
       current: 0,
       lastActiveDate: '',
@@ -88,6 +91,19 @@ export function getDefaultProgress(): UserProgress {
     readNewsIds: [],
     bookmarkedNewsIds: [],
   };
+}
+
+function normalizeQuizNotes(raw: unknown): Record<string, QuizNoteEntry> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, QuizNoteEntry> = {};
+  for (const [quizId, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Partial<QuizNoteEntry>;
+    if (typeof rec.text === 'string' && typeof rec.updatedAt === 'string') {
+      result[quizId] = { text: rec.text, updatedAt: rec.updatedAt };
+    }
+  }
+  return result;
 }
 
 export function normalizeProgress(raw: unknown): UserProgress {
@@ -140,6 +156,7 @@ export function normalizeProgress(raw: unknown): UserProgress {
     bookmarks: Array.isArray(obj.bookmarks) ? (obj.bookmarks as string[]) : [],
     bookmarksUpdatedAt:
       typeof obj.bookmarksUpdatedAt === 'string' ? obj.bookmarksUpdatedAt : undefined,
+    quizNotes: normalizeQuizNotes(obj.quizNotes),
     streak: {
       current: typeof rawStreak?.current === 'number' ? rawStreak.current : 0,
       lastActiveDate: typeof rawStreak?.lastActiveDate === 'string' ? rawStreak.lastActiveDate : '',
@@ -498,6 +515,17 @@ export function toggleQuizBookmark(quizId: string, base?: UserProgress): UserPro
   return progress;
 }
 
+export function saveQuizNote(quizId: string, text: string, base?: UserProgress): UserProgress {
+  const progress = base ? structuredClone(base) : loadProgress();
+  if (!progress.quizNotes) progress.quizNotes = {};
+  progress.quizNotes[quizId] = {
+    text: text.trim(),
+    updatedAt: new Date().toISOString(),
+  };
+  saveProgress(progress);
+  return progress;
+}
+
 export function toggleNewsRead(newsId: string, base?: UserProgress): UserProgress {
   const progress = base ? structuredClone(base) : loadProgress();
   const set = new Set(progress.readNewsIds || []);
@@ -554,6 +582,13 @@ export function cleanOrphanProgress(
     return true;
   });
   progress.bookmarks = nextBookmarks;
+
+  for (const id of Object.keys(progress.quizNotes || {})) {
+    if (!validSet.has(id) && progress.quizNotes) {
+      delete progress.quizNotes[id];
+      cleanedCount++;
+    }
+  }
 
   if (cleanedCount > 0) saveProgress(progress);
   return { progress, cleanedCount };

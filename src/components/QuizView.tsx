@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, Check, ChevronLeft, ChevronRight, Clock, Copy, RotateCcw } from 'lucide-react';
+import { Bookmark, Check, ChevronLeft, ChevronRight, Clock, Copy, Flag, Printer, RotateCcw, StickyNote } from 'lucide-react';
 import { ALL_CATEGORIES, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
 import {
   FactItem,
@@ -37,6 +37,8 @@ interface QuizViewProps {
   onToggleBookmark: (quizId: string) => void;
   onCompleteMock: (session: ResumeSession) => MockHistoryRecord;
   onJumpToFact: (factId: string) => void;
+  onSaveNote: (quizId: string, text: string) => void;
+  onReportQuiz: (quiz: QuizQuestion) => void;
 }
 
 const MODE_LABELS: Record<QuizMode, string> = {
@@ -86,6 +88,8 @@ export const QuizView: React.FC<QuizViewProps> = ({
   onToggleBookmark,
   onCompleteMock,
   onJumpToFact,
+  onSaveNote,
+  onReportQuiz,
 }) => {
   const [selected, setSelected] = useState<OptionKey[]>([]);
   const [revealed, setRevealed] = useState(false);
@@ -96,6 +100,9 @@ export const QuizView: React.FC<QuizViewProps> = ({
   const [questionCount, setQuestionCount] = useState<number>(30); // 0 = 全問
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteSaved, setNoteSaved] = useState(false);
   const timeoutHandledRef = useRef<string | null>(null);
 
   const currentQuiz = useMemo(() => {
@@ -126,6 +133,10 @@ export const QuizView: React.FC<QuizViewProps> = ({
     const saved = session.answers[currentQuiz.id] || [];
     setSelected(saved);
     setRevealed(session.mode !== 'mockTest' && saved.length > 0);
+    const existingNote = progress.quizNotes?.[currentQuiz.id]?.text || '';
+    setNoteDraft(existingNote);
+    setNoteOpen(Boolean(existingNote));
+    setNoteSaved(false);
   }, [session?.currentIndex, currentQuiz?.id, session?.mode]);
 
   useEffect(() => {
@@ -322,7 +333,15 @@ export const QuizView: React.FC<QuizViewProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2 justify-end">
+          <div className="no-print flex flex-wrap gap-2 justify-end">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm border border-[var(--border)] rounded-[4px] text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              結果を印刷 / PDF保存
+            </button>
             {mockSummary.incorrectIds.length > 0 && (
               <button
                 type="button"
@@ -661,7 +680,22 @@ export const QuizView: React.FC<QuizViewProps> = ({
             </span>
             <span className="text-[var(--dim)]">{currentQuiz.sourceSection}</span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="no-print flex items-center gap-1.5">
+            {session.mode !== 'mockTest' && (
+              <button
+                type="button"
+                onClick={() => setNoteOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2 py-1.5 border rounded-[4px] text-xs cursor-pointer ${
+                  progress.quizNotes?.[currentQuiz.id]?.text
+                    ? 'border-[var(--info)] text-[var(--info)] bg-[var(--info-soft)]/50'
+                    : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                }`}
+                title="自分用メモ"
+              >
+                <StickyNote className="w-3.5 h-3.5" />
+                メモ
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleCopyPermalink(currentQuiz.id)}
@@ -853,6 +887,58 @@ export const QuizView: React.FC<QuizViewProps> = ({
             )}
 
             <AdSlot placement="explanation" className="mt-2" />
+          </div>
+        )}
+
+        {/* 自分用メモ（付箋）＆誤り報告 */}
+        {session.mode !== 'mockTest' && (
+          <div className="no-print pt-3 border-t border-[var(--border)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setNoteOpen((v) => !v)}
+                className="inline-flex items-center gap-1 text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+              >
+                <StickyNote className="w-3.5 h-3.5" />
+                {noteOpen ? '自分用メモを閉じる' : '自分用メモを開く'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onReportQuiz(currentQuiz)}
+                className="inline-flex items-center gap-1 text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+              >
+                <Flag className="w-3.5 h-3.5" />
+                この問題の誤字・内容を報告
+              </button>
+            </div>
+
+            {noteOpen && (
+              <div className="p-3 border border-[var(--border)] bg-[var(--bg)] rounded-[4px] space-y-2">
+                <textarea
+                  rows={2}
+                  value={noteDraft}
+                  onChange={(e) => {
+                    setNoteDraft(e.target.value);
+                    setNoteSaved(false);
+                  }}
+                  placeholder="間違えた理由や関連キーワードをメモ（空欄保存で削除・同期対応）"
+                  className="w-full px-2.5 py-1.5 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--surface)]"
+                />
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[var(--ok)]">{noteSaved ? '保存しました' : ''}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSaveNote(currentQuiz.id, noteDraft);
+                      setNoteSaved(true);
+                    }}
+                    className="px-3 py-1 bg-[var(--text)] text-[var(--bg)] rounded-[4px] cursor-pointer"
+                  >
+                    メモを保存
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </article>

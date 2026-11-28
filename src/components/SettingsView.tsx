@@ -45,6 +45,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [authMsg, setAuthMsg] = useState<string | null>(null);
   const [dailyGoalInput, setDailyGoalInput] = useState(String(progress.dailyGoal || 30));
   const [confirmReset, setConfirmReset] = useState(false);
+  const [swStatus, setSwStatus] = useState<string>(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return '非対応ブラウザ';
+    if (!import.meta.env.PROD) return '開発モード（本番ビルドで有効化）';
+    return navigator.serviceWorker.controller ? '有効（オフライン利用可）' : '登録準備中';
+  });
+  const [cacheMsg, setCacheMsg] = useState<string | null>(null);
+
+  const handleRefreshOfflineCache = async () => {
+    setCacheMsg(null);
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        await reg.update();
+        setSwStatus('有効（最新版を確認済み）');
+        setCacheMsg('オフラインキャッシュの更新チェックを実行しました。');
+      } else {
+        setCacheMsg('現在アクティブな Service Worker は登録されていません。');
+      }
+    } catch {
+      setCacheMsg('キャッシュの確認に失敗しました。');
+    }
+  };
 
   const handleGoogleLogin = async () => {
     setAuthMsg(null);
@@ -347,6 +370,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </span>
           )}
+        </div>
+        <div className="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium">PWA オフライン対応</div>
+            <div className="text-xs text-[var(--dim)]">状態: {swStatus}</div>
+            {cacheMsg && <div className="text-xs text-[var(--info)] mt-0.5">{cacheMsg}</div>}
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleRefreshOfflineCache()}
+            className="px-3 py-1.5 text-xs border border-[var(--border)] rounded-[4px] cursor-pointer"
+          >
+            オフラインキャッシュ更新
+          </button>
         </div>
       </section>
     </div>

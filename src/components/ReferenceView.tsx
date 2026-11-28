@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, RotateCcw, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, RotateCcw, Search, StickyNote } from 'lucide-react';
 import { ALL_CATEGORIES, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
 import { FactItem, QuizMode, QuizQuestion, SpacedRepetitionItem, UserProgress } from '../types/app';
 import { addDays, getTodayString } from '../utils/storage';
@@ -16,7 +16,8 @@ type StageFilter =
   | 'stage4'
   | 'stage5'
   | 'completed'
-  | 'bookmarked';
+  | 'bookmarked'
+  | 'noted';
 
 const STAGE_FILTER_OPTIONS: Array<{ id: StageFilter; label: string }> = [
   { id: 'all', label: 'すべて' },
@@ -30,7 +31,10 @@ const STAGE_FILTER_OPTIONS: Array<{ id: StageFilter; label: string }> = [
   { id: 'stage5', label: 'Stage5(1月)' },
   { id: 'completed', label: '完全習得' },
   { id: 'bookmarked', label: 'ブックマーク' },
+  { id: 'noted', label: 'メモあり' },
 ];
+
+const VALID_STAGE_SET = new Set<string>(STAGE_FILTER_OPTIONS.map((o) => o.id));
 
 const STAGE_META: Array<{
   key: 'stage1' | 'stage2' | 'stage3' | 'stage4' | 'stage5' | 'completed';
@@ -52,10 +56,23 @@ interface ReferenceViewProps {
   facts: FactItem[];
   loading: boolean;
   highlightedFactId: string | null;
+  initialSubTab?: 'dictionary' | 'review' | 'analytics';
+  initialSearchMode?: 'facts' | 'quizzes';
+  initialCategoryFilter?: string;
+  initialStageFilter?: string;
+  initialSearch?: string;
+  onUrlFilterChange?: (patch: {
+    refSub?: 'dictionary' | 'review' | 'analytics';
+    refMode?: 'facts' | 'quizzes';
+    refCategory?: string;
+    refStage?: string;
+    refSearch?: string;
+  }) => void;
   onClearHighlight: () => void;
   onPracticeQuizzes: (quizIds: string[], label: string, mode?: QuizMode) => void;
   onResetQuizProgress: (quizId: string) => void;
   onCleanOrphanData: () => number;
+  onSaveNote: (quizId: string, text: string) => void;
 }
 
 function highlightMatch(text: string, query: string): React.ReactNode {
@@ -88,22 +105,53 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
   facts,
   loading,
   highlightedFactId,
+  initialSubTab = 'dictionary',
+  initialSearchMode = 'facts',
+  initialCategoryFilter = 'すべて',
+  initialStageFilter = 'all',
+  initialSearch = '',
+  onUrlFilterChange,
   onClearHighlight,
   onPracticeQuizzes,
   onResetQuizProgress,
   onCleanOrphanData,
+  onSaveNote,
 }) => {
   const today = getTodayString();
-  const [subTab, setSubTab] = useState<'dictionary' | 'review' | 'analytics'>('dictionary');
-  const [searchMode, setSearchMode] = useState<'facts' | 'quizzes'>('facts');
-  const [categoryFilter, setCategoryFilter] = useState<string>('すべて');
-  const [stageFilter, setStageFilter] = useState<StageFilter>('all');
-  const [search, setSearch] = useState('');
+  const [subTab, setSubTab] = useState<'dictionary' | 'review' | 'analytics'>(initialSubTab);
+  const [searchMode, setSearchMode] = useState<'facts' | 'quizzes'>(initialSearchMode);
+  const [categoryFilter, setCategoryFilter] = useState<string>(initialCategoryFilter);
+  const [stageFilter, setStageFilter] = useState<StageFilter>(
+    VALID_STAGE_SET.has(initialStageFilter) ? (initialStageFilter as StageFilter) : 'all'
+  );
+  const [search, setSearch] = useState(initialSearch);
   const [limit, setLimit] = useState(50);
 
   const [expandedStage, setExpandedStage] = useState<string | null>('stage1');
   const [selectedHistoryDate, setSelectedHistoryDate] = useState<string>(today);
   const [cleanedMsg, setCleanedMsg] = useState<string | null>(null);
+  const [editingNoteQuizId, setEditingNoteQuizId] = useState<string | null>(null);
+  const [editingNoteDraft, setEditingNoteDraft] = useState<string>('');
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    setSearchMode(initialSearchMode);
+  }, [initialSearchMode]);
+
+  useEffect(() => {
+    setCategoryFilter(initialCategoryFilter);
+  }, [initialCategoryFilter]);
+
+  useEffect(() => {
+    setStageFilter(VALID_STAGE_SET.has(initialStageFilter) ? (initialStageFilter as StageFilter) : 'all');
+  }, [initialStageFilter]);
+
+  useEffect(() => {
+    setSearch(initialSearch);
+  }, [initialSearch]);
 
   useEffect(() => {
     if (highlightedFactId) {
@@ -133,6 +181,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
     if (filter === 'unattempted') return !hist && !sr;
     if (filter === 'wrong') return Boolean(hist && !hist.isFullyCorrect);
     if (filter === 'bookmarked') return bookmarkSet.has(qId);
+    if (filter === 'noted') return Boolean(progress.quizNotes?.[qId]?.text?.trim());
     if (filter === 'completed') return sr?.currentStage === 'completed';
     if (filter === 'reviewing') return Boolean(sr && sr.currentStage !== 'completed');
     if (filter === 'stage1') return sr?.currentStage === 1;
@@ -203,7 +252,8 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
         item.question.toLowerCase().includes(q) ||
         item.sourceSection.toLowerCase().includes(q) ||
         item.explanations.overall.toLowerCase().includes(q) ||
-        item.options.some((o) => o.text.toLowerCase().includes(q))
+        item.options.some((o) => o.text.toLowerCase().includes(q)) ||
+        (progress.quizNotes?.[item.id]?.text || '').toLowerCase().includes(q)
       );
     });
   }, [quizzes, categoryFilter, stageFilter, search, progress, bookmarkSet]);
@@ -298,7 +348,10 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => setSubTab('dictionary')}
+            onClick={() => {
+              setSubTab('dictionary');
+              onUrlFilterChange?.({ refSub: 'dictionary' });
+            }}
             className={`px-3.5 py-1.5 text-sm font-medium rounded-[4px] border cursor-pointer ${
               subTab === 'dictionary'
                 ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)]'
@@ -309,7 +362,10 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('review')}
+            onClick={() => {
+              setSubTab('review');
+              onUrlFilterChange?.({ refSub: 'review' });
+            }}
             className={`px-3.5 py-1.5 text-sm font-medium rounded-[4px] border cursor-pointer tabular-nums ${
               subTab === 'review'
                 ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)]'
@@ -320,7 +376,10 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('analytics')}
+            onClick={() => {
+              setSubTab('analytics');
+              onUrlFilterChange?.({ refSub: 'analytics' });
+            }}
             className={`px-3.5 py-1.5 text-sm font-medium rounded-[4px] border cursor-pointer ${
               subTab === 'analytics'
                 ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)]'
@@ -349,6 +408,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                   onClick={() => {
                     setSearchMode('facts');
                     setLimit(50);
+                    onUrlFilterChange?.({ refMode: 'facts' });
                   }}
                   className={`px-3 py-1.5 border rounded-[4px] cursor-pointer tabular-nums ${
                     searchMode === 'facts'
@@ -364,6 +424,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                     onClearHighlight();
                     setSearchMode('quizzes');
                     setLimit(50);
+                    onUrlFilterChange?.({ refMode: 'quizzes' });
                   }}
                   className={`px-3 py-1.5 border rounded-[4px] cursor-pointer tabular-nums ${
                     searchMode === 'quizzes'
@@ -380,8 +441,10 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                   value={search}
                   onChange={(e) => {
                     onClearHighlight();
-                    setSearch(e.target.value);
+                    const nextVal = e.target.value;
+                    setSearch(nextVal);
                     setLimit(50);
+                    onUrlFilterChange?.({ refSearch: nextVal });
                   }}
                   placeholder="キーワード検索"
                   className="pl-8 pr-3 py-1.5 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--bg)] w-56"
@@ -400,6 +463,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                     onClearHighlight();
                     setCategoryFilter(cat);
                     setLimit(50);
+                    onUrlFilterChange?.({ refCategory: cat });
                   }}
                   className={`px-2.5 py-1 text-xs rounded-[4px] border cursor-pointer ${
                     categoryFilter === cat && !highlightedFactId
@@ -423,6 +487,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                     onClearHighlight();
                     setStageFilter(opt.id);
                     setLimit(50);
+                    onUrlFilterChange?.({ refStage: opt.id });
                   }}
                   className={`px-2.5 py-1 text-xs rounded-[4px] border cursor-pointer ${
                     stageFilter === opt.id
@@ -537,8 +602,10 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
             <div className="divide-y divide-[var(--border)] border border-[var(--border)] bg-[var(--surface)] rounded-[4px]">
               {filteredQuizzes.slice(0, limit).map((q) => {
                 const badge = getQuizStageBadge(q.id);
+                const savedNote = progress.quizNotes?.[q.id]?.text || '';
+                const isEditingNote = editingNoteQuizId === q.id;
                 return (
-                  <div key={q.id} className="p-4 space-y-1.5">
+                  <div key={q.id} className="p-4 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--dim)]">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--text)]">
@@ -549,15 +616,68 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                         </span>
                         <span>{q.sourceSection}</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onPracticeQuizzes([q.id], `${q.category} / ${q.id}`, 'dictionarySearch')}
-                        className="text-[var(--info)] hover:underline cursor-pointer"
-                      >
-                        この問題を解く →
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isEditingNote) {
+                              setEditingNoteQuizId(null);
+                            } else {
+                              setEditingNoteQuizId(q.id);
+                              setEditingNoteDraft(savedNote);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+                        >
+                          <StickyNote className="w-3 h-3" />
+                          {savedNote ? 'メモ編集' : 'メモ追加'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onPracticeQuizzes([q.id], `${q.category} / ${q.id}`, 'dictionarySearch')}
+                          className="text-[var(--info)] hover:underline cursor-pointer"
+                        >
+                          この問題を解く →
+                        </button>
+                      </div>
                     </div>
                     <p className="text-sm leading-relaxed">{highlightMatch(q.question, search)}</p>
+                    {savedNote && !isEditingNote && (
+                      <div className="p-2.5 border border-[var(--info)]/30 bg-[var(--info-soft)]/40 rounded-[4px] text-xs text-[var(--text)] leading-relaxed">
+                        <span className="font-bold text-[var(--info)] mr-1.5">自分用メモ:</span>
+                        {highlightMatch(savedNote, search)}
+                      </div>
+                    )}
+                    {isEditingNote && (
+                      <div className="p-2.5 border border-[var(--border)] bg-[var(--bg)] rounded-[4px] space-y-2">
+                        <textarea
+                          rows={2}
+                          value={editingNoteDraft}
+                          onChange={(e) => setEditingNoteDraft(e.target.value)}
+                          placeholder="自分用メモを入力（空欄で保存すると削除されます）"
+                          className="w-full px-2.5 py-1.5 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--surface)]"
+                        />
+                        <div className="flex justify-end gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setEditingNoteQuizId(null)}
+                            className="px-2.5 py-1 border border-[var(--border)] rounded-[4px] cursor-pointer"
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSaveNote(q.id, editingNoteDraft);
+                              setEditingNoteQuizId(null);
+                            }}
+                            className="px-3 py-1 bg-[var(--text)] text-[var(--bg)] rounded-[4px] cursor-pointer"
+                          >
+                            保存
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

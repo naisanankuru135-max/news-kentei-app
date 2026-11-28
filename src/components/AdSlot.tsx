@@ -50,7 +50,7 @@ export const AdSlot: React.FC<{ placement: AdPlacement; className?: string }> = 
   return (
     <aside
       aria-label="広告"
-      className={`border border-[var(--border)] bg-[var(--surface-alt)]/50 rounded-[4px] p-3 ${minHeightClass} flex flex-col justify-center ${className}`}
+      className={`no-print border border-[var(--border)] bg-[var(--surface-alt)]/50 rounded-[4px] p-3 ${minHeightClass} flex flex-col justify-center ${className}`}
     >
       <div className="text-[10px] tracking-wider text-[var(--dim)] mb-1">スポンサーリンク</div>
       <ins

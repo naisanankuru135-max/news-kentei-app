@@ -171,10 +171,16 @@ export interface ExamTarget {
   venueNote: string;
 }
 
+export interface QuizNoteEntry {
+  text: string;
+  updatedAt: string;
+}
+
 export interface UserProgress {
   history: Record<string, AnswerRecord>;
   bookmarks: string[];
   bookmarksUpdatedAt?: string;
+  quizNotes?: Record<string, QuizNoteEntry>;
   streak: {
     current: number;
     lastActiveDate: string;
