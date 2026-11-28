@@ -31,6 +31,8 @@ const KNOWN_KEYS = new Set([
   'examTarget',
   'mockPassThreshold',
   'shuffleOptions',
+  'readNewsIds',
+  'bookmarkedNewsIds',
   'legacyFields',
 ]);
 
@@ -83,6 +85,8 @@ export function getDefaultProgress(): UserProgress {
     examTarget: getDefaultExamTarget(),
     mockPassThreshold: 70,
     shuffleOptions: true,
+    readNewsIds: [],
+    bookmarkedNewsIds: [],
   };
 }
 
@@ -171,6 +175,10 @@ export function normalizeProgress(raw: unknown): UserProgress {
       : getDefaultExamTarget(),
     mockPassThreshold: obj.mockPassThreshold === 80 ? 80 : 70,
     shuffleOptions: obj.shuffleOptions === false ? false : true,
+    readNewsIds: Array.isArray(obj.readNewsIds) ? (obj.readNewsIds as string[]) : [],
+    bookmarkedNewsIds: Array.isArray(obj.bookmarkedNewsIds)
+      ? (obj.bookmarkedNewsIds as string[])
+      : [],
     legacyFields: Object.keys(legacy).length > 0 ? legacy : undefined,
   };
 }
@@ -486,6 +494,26 @@ export function toggleQuizBookmark(quizId: string, base?: UserProgress): UserPro
   if (idx >= 0) progress.bookmarks.splice(idx, 1);
   else progress.bookmarks.push(quizId);
   progress.bookmarksUpdatedAt = new Date().toISOString();
+  saveProgress(progress);
+  return progress;
+}
+
+export function toggleNewsRead(newsId: string, base?: UserProgress): UserProgress {
+  const progress = base ? structuredClone(base) : loadProgress();
+  const set = new Set(progress.readNewsIds || []);
+  if (set.has(newsId)) set.delete(newsId);
+  else set.add(newsId);
+  progress.readNewsIds = Array.from(set);
+  saveProgress(progress);
+  return progress;
+}
+
+export function toggleNewsBookmark(newsId: string, base?: UserProgress): UserProgress {
+  const progress = base ? structuredClone(base) : loadProgress();
+  const set = new Set(progress.bookmarkedNewsIds || []);
+  if (set.has(newsId)) set.delete(newsId);
+  else set.add(newsId);
+  progress.bookmarkedNewsIds = Array.from(set);
   saveProgress(progress);
   return progress;
 }

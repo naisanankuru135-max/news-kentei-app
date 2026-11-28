@@ -1,0 +1,90 @@
+name: Sync Daily News
+
+on:
+  schedule:
+    # 毎日 06:30 JST (21:30 UTC) に最新記事を取得してアーカイブ更新
+    - cron: '30 21 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '実行モード (sync-rss: note RSS同期 / add-entry: Muse等の記事を直接追加)'
+        required: true
+        default: 'sync-rss'
+        type: choice
+        options:
+          - sync-rss
+          - add-entry
+      date:
+        description: '記事日付 (YYYY-MM-DD、add-entry時)'
+        required: false
+        type: string
+      title:
+        description: '記事見出し (add-entry時)'
+        required: false
+        type: string
+      category:
+        description: '分野 (政治 / 経済 / 国際 / 暮らし / 社会環境)'
+        required: false
+        default: '政治'
+        type: string
+      summary:
+        description: '記事の要約 (add-entry時)'
+        required: false
+        type: string
+      body:
+        description: '記事本文 (add-entry時)'
+        required: false
+        type: string
+      key_points:
+        description: '重要ポイント（| 区切り、add-entry時）'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  update-daily-news:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Sync note RSS feed
+        if: ${{ github.event_name == 'schedule' || inputs.mode == 'sync-rss' }}
+        run: node scripts/sync-note-rss.mjs
+
+      - name: Add standalone Muse article
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'add-entry' }}
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_CATEGORY: ${{ inputs.category }}
+          INPUT_SUMMARY: ${{ inputs.summary }}
+          INPUT_BODY: ${{ inputs.body }}
+          INPUT_POINTS: ${{ inputs.key_points }}
+        run: |
+          node scripts/add-daily-news.mjs \
+            --date "$INPUT_DATE" \
+            --title "$INPUT_TITLE" \
+            --category "$INPUT_CATEGORY" \
+            --summary "$INPUT_SUMMARY" \
+            --body "$INPUT_BODY" \
+            --points "$INPUT_POINTS"
+
+      - name: Commit and push updated daily_news.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain public/data/daily_news.json)" ]; then
+            git add public/data/daily_news.json
+            git commit -m "chore(news): update daily_news.json"
+            git push
+          else
+            echo "No changes in public/data/daily_news.json"
+          fi

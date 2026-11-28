@@ -8,8 +8,10 @@ import {
   loadAllFacts,
   loadAllQuizzes,
   loadCategoryQuizzes,
+  loadDailyNews,
 } from './data/dataLoader';
 import {
+  DailyNewsEntry,
   ExamTarget,
   FactItem,
   ManualMockRecord,
@@ -36,6 +38,8 @@ import {
   saveActiveSession,
   saveProgress,
   saveThemePreference,
+  toggleNewsBookmark,
+  toggleNewsRead,
   toggleQuizBookmark,
   upsertManualMock,
 } from './utils/storage';
@@ -54,16 +58,18 @@ import {
 } from './services/firebaseSync';
 import { OverviewView } from './components/OverviewView';
 import { QuizView } from './components/QuizView';
+import { DailyNewsView } from './components/DailyNewsView';
 import { ReferenceView } from './components/ReferenceView';
 import { SettingsView } from './components/SettingsView';
 import { QuizPermalinkView } from './components/QuizPermalinkView';
 import { LegalPageType, LegalView } from './components/LegalView';
 
-type AppTab = 'overview' | 'quiz' | 'reference' | 'settings';
+type AppTab = 'overview' | 'quiz' | 'news' | 'reference' | 'settings';
 
 const TABS: Array<{ id: AppTab; label: string }> = [
   { id: 'overview', label: '概要・模試' },
   { id: 'quiz', label: '問題演習' },
+  { id: 'news', label: '日刊時事' },
   { id: 'reference', label: '論点・分析' },
   { id: 'settings', label: '設定・同期' },
 ];
@@ -83,8 +89,10 @@ export const App: React.FC = () => {
 
   const [quizzes, setQuizzes] = useState<QuizQuestion[]>([]);
   const [facts, setFacts] = useState<FactItem[]>([]);
+  const [dailyNews, setDailyNews] = useState<DailyNewsEntry[]>([]);
   const [quizzesLoading, setQuizzesLoading] = useState<boolean>(true);
   const [factsLoading, setFactsLoading] = useState<boolean>(true);
+  const [newsLoading, setNewsLoading] = useState<boolean>(true);
   const [permalinkParam, setPermalinkParam] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
@@ -131,6 +139,16 @@ export const App: React.FC = () => {
       })
       .catch(() => {
         if (active) setFactsLoading(false);
+      });
+
+    loadDailyNews()
+      .then((list) => {
+        if (!active) return;
+        setDailyNews(list);
+        setNewsLoading(false);
+      })
+      .catch(() => {
+        if (active) setNewsLoading(false);
       });
 
     return () => {
@@ -546,8 +564,10 @@ export const App: React.FC = () => {
             {tab === 'overview' && (
               <OverviewView
                 progress={progress}
+                dailyNews={dailyNews}
                 onStartQuiz={(m, c, max) => void startQuizMode(m, c, max)}
                 onStartQuickTrial={() => void handleStartQuickTrial()}
+                onOpenNewsTab={() => setTab('news')}
                 onResumeSession={() => {
                   setQuizPaused(false);
                   setTab('quiz');
@@ -586,6 +606,32 @@ export const App: React.FC = () => {
                   setHighlightedFactId(fid);
                   setTab('reference');
                 }}
+              />
+            )}
+
+            {tab === 'news' && (
+              <DailyNewsView
+                news={dailyNews}
+                quizzes={quizzes}
+                loading={newsLoading}
+                progress={progress}
+                onToggleRead={(id) => {
+                  setProgress((prev) => {
+                    const next = toggleNewsRead(id, prev);
+                    syncAfterUpdate(next, user);
+                    return next;
+                  });
+                }}
+                onToggleBookmark={(id) => {
+                  setProgress((prev) => {
+                    const next = toggleNewsBookmark(id, prev);
+                    syncAfterUpdate(next, user);
+                    return next;
+                  });
+                }}
+                onPracticeRelated={(ids, label) =>
+                  startSpecificQuizzes(ids, label, 'newsRelated')
+                }
               />
             )}
 

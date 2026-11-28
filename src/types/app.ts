@@ -58,7 +58,23 @@ export type QuizMode =
   | 'dictionarySearch'
   | 'bookmark'
   | 'dailyHistory'
-  | 'stageReview';
+  | 'stageReview'
+  | 'newsRelated';
+
+export interface DailyNewsEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  title: string;
+  category: string; // 政治 | 経済 | 国際 | 暮らし | 社会環境 | 時事
+  summary?: string;
+  bodyMarkdown?: string;
+  keyPoints?: string[];
+  keywords?: string[];
+  sourceUrl?: string;
+  sourceLabel?: string; // 'note' | '日刊時事' など
+  thumbnail?: string;
+  publishedAt: string; // ISO string
+}
 
 export interface ResumeSession {
   mode: QuizMode;
@@ -144,6 +160,8 @@ export interface UserProgress {
   examTarget?: ExamTarget;
   mockPassThreshold?: 70 | 80;
   shuffleOptions?: boolean;
+  readNewsIds?: string[];
+  bookmarkedNewsIds?: string[];
   /** 旧 quiz-master-app 固有フィールド（rpg 等）を無破壊保持するための領域 */
   legacyFields?: Record<string, unknown>;
 }

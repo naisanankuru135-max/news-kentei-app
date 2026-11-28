@@ -1,4 +1,4 @@
-import { FactItem, QuizQuestion } from '../types/app';
+import { DailyNewsEntry, FactItem, QuizQuestion } from '../types/app';
 
 export interface CategoryMeta {
   category: string;
@@ -23,6 +23,8 @@ const categoryInflight = new Map<string, Promise<QuizQuestion[]>>();
 let allQuizzesInflight: Promise<QuizQuestion[]> | null = null;
 let factsCache: FactItem[] | null = null;
 let factsInflight: Promise<FactItem[]> | null = null;
+let newsCache: DailyNewsEntry[] | null = null;
+let newsInflight: Promise<DailyNewsEntry[]> | null = null;
 
 function dataUrl(relPath: string): string {
   const base = import.meta.env.BASE_URL || './';
@@ -100,6 +102,29 @@ export async function loadAllFacts(): Promise<FactItem[]> {
     });
 
   return factsInflight;
+}
+
+export async function loadDailyNews(): Promise<DailyNewsEntry[]> {
+  if (newsCache) return newsCache;
+  if (newsInflight) return newsInflight;
+
+  newsInflight = fetch(dataUrl('daily_news.json'))
+    .then((res) => {
+      if (!res.ok) return [] as DailyNewsEntry[];
+      return res.json() as Promise<DailyNewsEntry[]>;
+    })
+    .then((items) => {
+      const list = Array.isArray(items) ? items : [];
+      newsCache = list;
+      newsInflight = null;
+      return list;
+    })
+    .catch(() => {
+      newsInflight = null;
+      return [] as DailyNewsEntry[];
+    });
+
+  return newsInflight;
 }
 
 export function buildQuizMap(quizzes: QuizQuestion[]): Map<string, QuizQuestion> {

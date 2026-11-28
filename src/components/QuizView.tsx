@@ -50,6 +50,7 @@ const MODE_LABELS: Record<QuizMode, string> = {
   bookmark: 'ブックマーク演習',
   dailyHistory: '日別履歴の再演習',
   stageReview: 'ステージ別演習',
+  newsRelated: '時事ニュース関連演習',
 };
 
 interface NormalSessionSummary {

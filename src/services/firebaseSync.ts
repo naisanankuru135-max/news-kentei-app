@@ -281,6 +281,10 @@ export function mergeUserProgress(
     examTarget: local.examTarget?.date ? local.examTarget : cloud.examTarget || local.examTarget,
     mockPassThreshold: local.mockPassThreshold || cloud.mockPassThreshold || 70,
     shuffleOptions: local.shuffleOptions ?? cloud.shuffleOptions ?? true,
+    readNewsIds: Array.from(new Set([...(local.readNewsIds || []), ...(cloud.readNewsIds || [])])),
+    bookmarkedNewsIds: Array.from(
+      new Set([...(local.bookmarkedNewsIds || []), ...(cloud.bookmarkedNewsIds || [])])
+    ),
     legacyFields: Object.keys(mergedLegacy).length > 0 ? mergedLegacy : undefined,
   };
 }

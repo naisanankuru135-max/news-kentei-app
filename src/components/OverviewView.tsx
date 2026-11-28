@@ -1,18 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import { CATEGORY_META, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
 import {
+  DailyNewsEntry,
   ExamTarget,
   ManualMockRecord,
   QuizMode,
   UserProgress,
 } from '../types/app';
+import { stripNewsDatePrefix } from '../utils/newsMatcher';
 import { getTodayString, getTodayStudyCount } from '../utils/storage';
 import { AdSlot } from './AdSlot';
 
 interface OverviewViewProps {
   progress: UserProgress;
+  dailyNews: DailyNewsEntry[];
   onStartQuiz: (mode: QuizMode, category?: string, maxCount?: number) => void;
   onStartQuickTrial: () => void;
+  onOpenNewsTab: () => void;
   onResumeSession: () => void;
   onDiscardSession: () => void;
   onUpsertManualMock: (record: ManualMockRecord) => void;
@@ -48,8 +52,10 @@ function formatJapaneseDate(iso: string): string {
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   progress,
+  dailyNews,
   onStartQuiz,
   onStartQuickTrial,
+  onOpenNewsTab,
   onResumeSession,
   onDiscardSession,
   onUpsertManualMock,
@@ -474,6 +480,56 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </table>
         </div>
       </section>
+
+      {/* 最近の日刊時事（最新3件） */}
+      {dailyNews.length > 0 && (
+        <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5">
+          <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3 mb-3">
+            <h3 className="font-serif-jp text-lg font-bold">最近の日刊時事</h3>
+            <button
+              type="button"
+              onClick={onOpenNewsTab}
+              className="text-xs text-[var(--info)] hover:underline cursor-pointer"
+            >
+              すべて見る（{dailyNews.length}件） →
+            </button>
+          </div>
+          <div className="divide-y divide-[var(--border)]">
+            {dailyNews.slice(0, 3).map((entry) => (
+              <div key={entry.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="text-xs text-[var(--dim)] tabular-nums shrink-0">
+                    {entry.date}
+                  </span>
+                  <span className="text-[11px] px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--dim)] shrink-0">
+                    {entry.category}
+                  </span>
+                  <span className="font-medium truncate">{stripNewsDatePrefix(entry.title)}</span>
+                </div>
+                <div className="flex items-center gap-3 text-xs shrink-0">
+                  {entry.sourceUrl && (
+                    <a
+                      href={entry.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[var(--dim)] hover:text-[var(--text)] hover:underline"
+                    >
+                      記事 ↗
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenNewsTab}
+                    className="text-[var(--info)] hover:underline cursor-pointer"
+                  >
+                    詳細・関連問題
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 模試スコア記録 */}
       <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5">
