@@ -1,4 +1,4 @@
-import { DailyNewsEntry, QuizQuestion } from '../types/app';
+import { DailyNewsIssue, QuizQuestion } from '../types/app';
 
 const STOP_WORDS = new Set([
   '今日',
@@ -21,7 +21,7 @@ const STOP_WORDS = new Set([
   '水曜',
   '木曜',
   '金曜',
-  '続きをみる',
+  '出典',
   '国内',
   '海外',
   '実施',
@@ -30,102 +30,48 @@ const STOP_WORDS = new Set([
   '改正',
   '見直し',
   '報道',
-  '記者',
-  '会見',
   '表明',
   '背景',
+  '経緯',
+  '予想',
+  '解説',
 ]);
 
-const CATEGORY_KEYWORDS: Array<{ category: string; words: string[] }> = [
-  {
-    category: '国際',
-    words: [
-      '台湾', '中国', '米国', 'アメリカ', 'ロシア', 'ウクライナ', '欧州', 'EU', 'NATO', '国連',
-      '安保理', '外交', '首脳', '関税', '条約', 'G7', 'G20', 'ASEAN', '韓国', '北朝鮮',
-      '中東', 'イスラエル', 'ガザ', 'ミサイル', '防衛', '安全保障', '領海', '大使', '輸入', '輸出',
-    ],
-  },
-  {
-    category: '経済',
-    words: [
-      '日銀', '金利', '物価', 'インフレ', '円安', '円高', '為替', 'GDP', '株価', '賃上げ',
-      '春闘', '予算', '税制', '減税', '増税', '国債', '財政', 'NISA', '半導体', '最低賃金',
-      '企業', '決算', '貿易', '金融', '景気', '投資', 'インボイス', '年収の壁',
-    ],
-  },
-  {
-    category: '暮らし',
-    words: [
-      '年金', '医療', '介護', '子育て', '少子化', '教育', '大学', '奨学金', '文科', '学校',
-      '労働', '働き方', '育児', '休業', '消費者', '物価高', '補助金', '支援金', '保険', '住宅',
-      'マイナンバー', '食料', 'コメ', '災害', '避難',
-    ],
-  },
-  {
-    category: '社会環境',
-    words: [
-      '気候', '温暖化', '脱炭素', '再エネ', '原発', '原子力', '非核', '電力', '環境', 'プラスチック',
-      'SDGs', 'ジェンダー', '多様性', 'AI', '生成AI', 'SNS', '個人情報', 'サイバー', '司法',
-      '裁判', '弾劾', '最高裁', '警察', '犯罪', '人権',
-    ],
-  },
-  {
-    category: '政治',
-    words: [
-      '国会', '衆院', '参院', '衆議院', '参議院', '選挙', '投票', '定数', '比例', '小選挙区',
-      '自民', '立憲', '維新', '公明', '国民民主', '共産', '内閣', '首相', '総理', '大臣',
-      '問責', '不信任', '法案', '審議', '憲法', '政党', '政治資金', '自治体', '知事', '市長',
-    ],
-  },
-];
+export function extractIssueKeywords(issue: DailyNewsIssue): string[] {
+  const result = new Set<string>();
+  const boldTerms: string[] = [];
 
-export function inferNewsCategory(text: string): string {
-  const lower = text.toLowerCase();
-  let bestCat = '政治';
-  let bestScore = 0;
-  for (const group of CATEGORY_KEYWORDS) {
-    let score = 0;
-    for (const w of group.words) {
-      if (lower.includes(w.toLowerCase())) score += 1;
-    }
-    if (score > bestScore) {
-      bestScore = score;
-      bestCat = group.category;
+  const textParts = [
+    issue.featureTitle,
+    ...issue.summarySections.flatMap((s) => s.items.map((i) => i.text)),
+    ...issue.featureSections.flatMap((f) => [f.heading, ...f.paragraphs.map((p) => p.text)]),
+  ];
+
+  for (const part of textParts) {
+    for (const m of part.matchAll(/\*\*([^*]+)\*\*/g)) {
+      const term = m[1].trim();
+      if (term.length >= 2 && term.length <= 16 && !/^\d+/.test(term) && !STOP_WORDS.has(term)) {
+        boldTerms.push(term);
+      }
     }
   }
-  return bestCat;
-}
 
-export function stripNewsDatePrefix(title: string): string {
-  return title.replace(/^今日のニュース（[^）]+）[｜|]\s*/, '').trim();
-}
+  // **強調**語句を最優先で追加
+  for (const t of boldTerms) {
+    result.add(t);
+  }
 
-export function extractNewsKeywords(entry: DailyNewsEntry): string[] {
-  const result = new Set<string>(entry.keywords || []);
-  const cleanTitle = stripNewsDatePrefix(entry.title);
-  const combined = [cleanTitle, entry.summary || '', ...(entry.keyPoints || [])].join(' ');
-
-  const kanjiMatches = combined.match(/[一-龥々]{2,8}/g) || [];
-  const katakanaMatches = combined.match(/[ァ-ヶー]{3,12}/g) || [];
-  const asciiMatches = combined.match(/\b[A-Z0-9]{2,10}\b/g) || [];
+  const plainCombined = textParts.join(' ').replace(/\*\*/g, '');
+  const kanjiMatches = plainCombined.match(/[一-龥々]{2,8}/g) || [];
+  const katakanaMatches = plainCombined.match(/[ァ-ヶー]{3,12}/g) || [];
+  const asciiMatches = plainCombined.match(/\b[A-Z]{2,10}\b/g) || [];
 
   for (const token of [...kanjiMatches, ...katakanaMatches, ...asciiMatches]) {
-    if (STOP_WORDS.has(token)) continue;
-    if (/^\d+$/.test(token)) continue;
+    if (STOP_WORDS.has(token) || /^\d+$/.test(token)) continue;
     result.add(token);
   }
 
-  // 漢字複合語から2〜3文字の核となる部分語も補助抽出（例: 裁判官弾劾裁判所 -> 弾劾裁判, 比例定数 -> 比例）
-  for (const k of kanjiMatches) {
-    if (k.length >= 4) {
-      const sub2 = k.slice(0, 2);
-      const tail2 = k.slice(-2);
-      if (!STOP_WORDS.has(sub2)) result.add(sub2);
-      if (!STOP_WORDS.has(tail2)) result.add(tail2);
-    }
-  }
-
-  return Array.from(result).slice(0, 24);
+  return Array.from(result).slice(0, 32);
 }
 
 export interface RelatedQuizMatch {
@@ -134,8 +80,8 @@ export interface RelatedQuizMatch {
   isExactKeywordMatch: boolean;
 }
 
-export function findRelatedQuizzesForNews(
-  entry: DailyNewsEntry,
+export function findRelatedQuizzesForIssue(
+  issue: DailyNewsIssue,
   quizzes: QuizQuestion[],
   limit = 10
 ): RelatedQuizMatch {
@@ -143,7 +89,7 @@ export function findRelatedQuizzesForNews(
     return { quizzes: [], matchedKeywords: [], isExactKeywordMatch: false };
   }
 
-  const keywords = extractNewsKeywords(entry);
+  const keywords = extractIssueKeywords(issue);
   const scored: Array<{ quiz: QuizQuestion; score: number; hits: string[] }> = [];
 
   for (const q of quizzes) {
@@ -164,7 +110,6 @@ export function findRelatedQuizzesForNews(
     }
 
     if (score > 0) {
-      if (q.category === entry.category) score += 1;
       scored.push({ quiz: q, score, hits });
     }
   }
@@ -178,7 +123,7 @@ export function findRelatedQuizzesForNews(
     }
     const matchedKeywords = Array.from(kwCounts.entries())
       .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
-      .slice(0, 5)
+      .slice(0, 6)
       .map(([kw]) => kw);
 
     return {
@@ -188,9 +133,8 @@ export function findRelatedQuizzesForNews(
     };
   }
 
-  const fallback = quizzes.filter((q) => q.category === entry.category).slice(0, Math.min(5, limit));
   return {
-    quizzes: fallback.length > 0 ? fallback : quizzes.slice(0, 5),
+    quizzes: quizzes.slice(0, Math.min(5, limit)),
     matchedKeywords: [],
     isExactKeywordMatch: false,
   };

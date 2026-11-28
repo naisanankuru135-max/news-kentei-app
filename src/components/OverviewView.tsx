@@ -1,22 +1,21 @@
 import React, { useMemo, useState } from 'react';
 import { CATEGORY_META, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
 import {
-  DailyNewsEntry,
+  DailyNewsIndexItem,
   ExamTarget,
   ManualMockRecord,
   QuizMode,
   UserProgress,
 } from '../types/app';
-import { stripNewsDatePrefix } from '../utils/newsMatcher';
 import { getTodayString, getTodayStudyCount } from '../utils/storage';
 import { AdSlot } from './AdSlot';
 
 interface OverviewViewProps {
   progress: UserProgress;
-  dailyNews: DailyNewsEntry[];
+  dailyNewsIndex: DailyNewsIndexItem[];
   onStartQuiz: (mode: QuizMode, category?: string, maxCount?: number) => void;
   onStartQuickTrial: () => void;
-  onOpenNewsTab: () => void;
+  onOpenNewsPage: (mode: 'issue' | 'archive', date?: string) => void;
   onResumeSession: () => void;
   onDiscardSession: () => void;
   onUpsertManualMock: (record: ManualMockRecord) => void;
@@ -52,10 +51,10 @@ function formatJapaneseDate(iso: string): string {
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   progress,
-  dailyNews,
+  dailyNewsIndex,
   onStartQuiz,
   onStartQuickTrial,
-  onOpenNewsTab,
+  onOpenNewsPage,
   onResumeSession,
   onDiscardSession,
   onUpsertManualMock,
@@ -481,52 +480,40 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
-      {/* 最近の日刊時事（最新3件） */}
-      {dailyNews.length > 0 && (
-        <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5">
-          <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3 mb-3">
-            <h3 className="font-serif-jp text-lg font-bold">最近の日刊時事</h3>
+      {/* 最新の日刊時事 */}
+      {dailyNewsIndex.length > 0 && (
+        <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-3">
+            <h3 className="font-serif-jp text-lg font-bold">最新の日刊時事</h3>
+            {dailyNewsIndex.length > 1 && (
+              <button
+                type="button"
+                onClick={() => onOpenNewsPage('archive')}
+                className="text-xs text-[var(--dim)] hover:text-[var(--text)] hover:underline cursor-pointer tabular-nums"
+              >
+                バックナンバー（{dailyNewsIndex.length}号） →
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1 flex-1 min-w-[220px]">
+              <div className="text-xs text-[var(--dim)] tabular-nums">
+                {formatJapaneseDate(dailyNewsIndex[0].date)} ・ {dailyNewsIndex[0].newsItemCount}本 / 予想問題 {dailyNewsIndex[0].questionCount}問
+              </div>
+              <div className="font-serif-jp text-base font-bold">
+                {dailyNewsIndex[0].featureTitle || dailyNewsIndex[0].title}
+              </div>
+              <p className="text-xs text-[var(--dim)] leading-relaxed">
+                {dailyNewsIndex[0].excerpt}…
+              </p>
+            </div>
             <button
               type="button"
-              onClick={onOpenNewsTab}
-              className="text-xs text-[var(--info)] hover:underline cursor-pointer"
+              onClick={() => onOpenNewsPage('issue', dailyNewsIndex[0].date)}
+              className="shrink-0 px-4 py-2 text-xs font-medium bg-[var(--text)] text-[var(--bg)] rounded-[4px] cursor-pointer"
             >
-              すべて見る（{dailyNews.length}件） →
+              最新号を全文読む →
             </button>
-          </div>
-          <div className="divide-y divide-[var(--border)]">
-            {dailyNews.slice(0, 3).map((entry) => (
-              <div key={entry.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <span className="text-xs text-[var(--dim)] tabular-nums shrink-0">
-                    {entry.date}
-                  </span>
-                  <span className="text-[11px] px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--dim)] shrink-0">
-                    {entry.category}
-                  </span>
-                  <span className="font-medium truncate">{stripNewsDatePrefix(entry.title)}</span>
-                </div>
-                <div className="flex items-center gap-3 text-xs shrink-0">
-                  {entry.sourceUrl && (
-                    <a
-                      href={entry.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-[var(--dim)] hover:text-[var(--text)] hover:underline"
-                    >
-                      記事 ↗
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onOpenNewsTab}
-                    className="text-[var(--info)] hover:underline cursor-pointer"
-                  >
-                    詳細・関連問題
-                  </button>
-                </div>
-              </div>
-            ))}
           </div>
         </section>
       )}

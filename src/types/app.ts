@@ -61,19 +61,46 @@ export type QuizMode =
   | 'stageReview'
   | 'newsRelated';
 
-export interface DailyNewsEntry {
-  id: string;
+export interface NewsParagraph {
+  text: string;
+  source?: string;
+}
+
+export interface NewsSummarySection {
+  category: string;
+  items: NewsParagraph[];
+}
+
+export interface NewsFeatureSection {
+  heading: string;
+  paragraphs: NewsParagraph[];
+}
+
+export interface NewsPracticeQuestion {
+  number: number;
+  question: string;
+  options: Array<{ key: 'ア' | 'イ' | 'ウ' | 'エ'; text: string }>;
+  answer: string;
+  explanation: string;
+}
+
+export interface DailyNewsIndexItem {
   date: string; // YYYY-MM-DD
+  weekday?: string;
   title: string;
-  category: string; // 政治 | 経済 | 国際 | 暮らし | 社会環境 | 時事
-  summary?: string;
-  bodyMarkdown?: string;
-  keyPoints?: string[];
-  keywords?: string[];
-  sourceUrl?: string;
-  sourceLabel?: string; // 'note' | '日刊時事' など
-  thumbnail?: string;
-  publishedAt: string; // ISO string
+  featureTitle: string;
+  categories: string[];
+  newsItemCount: number;
+  questionCount: number;
+  excerpt: string;
+}
+
+export interface DailyNewsIssue extends DailyNewsIndexItem {
+  summarySections: NewsSummarySection[];
+  featureSections: NewsFeatureSection[];
+  practiceQuestions: NewsPracticeQuestion[];
+  rawMarkdown?: string;
+  updatedAt: string;
 }
 
 export interface ResumeSession {

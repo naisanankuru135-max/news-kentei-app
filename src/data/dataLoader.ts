@@ -1,4 +1,4 @@
-import { DailyNewsEntry, FactItem, QuizQuestion } from '../types/app';
+import { DailyNewsIndexItem, DailyNewsIssue, FactItem, QuizQuestion } from '../types/app';
 
 export interface CategoryMeta {
   category: string;
@@ -23,8 +23,10 @@ const categoryInflight = new Map<string, Promise<QuizQuestion[]>>();
 let allQuizzesInflight: Promise<QuizQuestion[]> | null = null;
 let factsCache: FactItem[] | null = null;
 let factsInflight: Promise<FactItem[]> | null = null;
-let newsCache: DailyNewsEntry[] | null = null;
-let newsInflight: Promise<DailyNewsEntry[]> | null = null;
+let newsIndexCache: DailyNewsIndexItem[] | null = null;
+let newsIndexInflight: Promise<DailyNewsIndexItem[]> | null = null;
+const newsIssueCache = new Map<string, DailyNewsIssue>();
+const newsIssueInflight = new Map<string, Promise<DailyNewsIssue | null>>();
 
 function dataUrl(relPath: string): string {
   const base = import.meta.env.BASE_URL || './';
@@ -104,27 +106,53 @@ export async function loadAllFacts(): Promise<FactItem[]> {
   return factsInflight;
 }
 
-export async function loadDailyNews(): Promise<DailyNewsEntry[]> {
-  if (newsCache) return newsCache;
-  if (newsInflight) return newsInflight;
+export async function loadDailyNewsIndex(): Promise<DailyNewsIndexItem[]> {
+  if (newsIndexCache) return newsIndexCache;
+  if (newsIndexInflight) return newsIndexInflight;
 
-  newsInflight = fetch(dataUrl('daily_news.json'))
+  newsIndexInflight = fetch(dataUrl('daily_news_index.json'))
     .then((res) => {
-      if (!res.ok) return [] as DailyNewsEntry[];
-      return res.json() as Promise<DailyNewsEntry[]>;
+      if (!res.ok) return [] as DailyNewsIndexItem[];
+      return res.json() as Promise<DailyNewsIndexItem[]>;
     })
     .then((items) => {
       const list = Array.isArray(items) ? items : [];
-      newsCache = list;
-      newsInflight = null;
+      newsIndexCache = list;
+      newsIndexInflight = null;
       return list;
     })
     .catch(() => {
-      newsInflight = null;
-      return [] as DailyNewsEntry[];
+      newsIndexInflight = null;
+      return [] as DailyNewsIndexItem[];
     });
 
-  return newsInflight;
+  return newsIndexInflight;
+}
+
+export async function loadDailyNewsIssue(date: string): Promise<DailyNewsIssue | null> {
+  if (!date) return null;
+  const cached = newsIssueCache.get(date);
+  if (cached) return cached;
+  const inflight = newsIssueInflight.get(date);
+  if (inflight) return inflight;
+
+  const promise = fetch(dataUrl(`news/${encodeURIComponent(date)}.json`))
+    .then((res) => {
+      if (!res.ok) return null;
+      return res.json() as Promise<DailyNewsIssue>;
+    })
+    .then((issue) => {
+      if (issue) newsIssueCache.set(date, issue);
+      newsIssueInflight.delete(date);
+      return issue;
+    })
+    .catch(() => {
+      newsIssueInflight.delete(date);
+      return null;
+    });
+
+  newsIssueInflight.set(date, promise);
+  return promise;
 }
 
 export function buildQuizMap(quizzes: QuizQuestion[]): Map<string, QuizQuestion> {

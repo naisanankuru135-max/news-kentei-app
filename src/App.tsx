@@ -8,10 +8,10 @@ import {
   loadAllFacts,
   loadAllQuizzes,
   loadCategoryQuizzes,
-  loadDailyNews,
+  loadDailyNewsIndex,
 } from './data/dataLoader';
 import {
-  DailyNewsEntry,
+  DailyNewsIndexItem,
   ExamTarget,
   FactItem,
   ManualMockRecord,
@@ -64,18 +64,24 @@ import { SettingsView } from './components/SettingsView';
 import { QuizPermalinkView } from './components/QuizPermalinkView';
 import { LegalPageType, LegalView } from './components/LegalView';
 
-type AppTab = 'overview' | 'quiz' | 'news' | 'reference' | 'settings';
+type AppTab = 'overview' | 'quiz' | 'reference' | 'settings' | 'news';
 
 const TABS: Array<{ id: AppTab; label: string }> = [
   { id: 'overview', label: '概要・模試' },
   { id: 'quiz', label: '問題演習' },
-  { id: 'news', label: '日刊時事' },
   { id: 'reference', label: '論点・分析' },
   { id: 'settings', label: '設定・同期' },
+  { id: 'news', label: '日刊時事' },
 ];
 
 export const App: React.FC = () => {
-  const [tab, setTab] = useState<AppTab>('overview');
+  const [tab, setTab] = useState<AppTab>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('news')) return 'news';
+    }
+    return 'overview';
+  });
   const [legalPage, setLegalPage] = useState<LegalPageType | null>(null);
   const [progress, setProgress] = useState<UserProgress>(() => loadProgress());
   const progressRef = useRef<UserProgress>(progress);
@@ -89,7 +95,14 @@ export const App: React.FC = () => {
 
   const [quizzes, setQuizzes] = useState<QuizQuestion[]>([]);
   const [facts, setFacts] = useState<FactItem[]>([]);
-  const [dailyNews, setDailyNews] = useState<DailyNewsEntry[]>([]);
+  const [dailyNewsIndex, setDailyNewsIndex] = useState<DailyNewsIndexItem[]>([]);
+  const [selectedNewsDate, setSelectedNewsDate] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('news');
+    }
+    return null;
+  });
+  const [newsViewMode, setNewsViewMode] = useState<'issue' | 'archive'>('issue');
   const [quizzesLoading, setQuizzesLoading] = useState<boolean>(true);
   const [factsLoading, setFactsLoading] = useState<boolean>(true);
   const [newsLoading, setNewsLoading] = useState<boolean>(true);
@@ -141,10 +154,10 @@ export const App: React.FC = () => {
         if (active) setFactsLoading(false);
       });
 
-    loadDailyNews()
+    loadDailyNewsIndex()
       .then((list) => {
         if (!active) return;
-        setDailyNews(list);
+        setDailyNewsIndex(list);
         setNewsLoading(false);
       })
       .catch(() => {
@@ -564,10 +577,14 @@ export const App: React.FC = () => {
             {tab === 'overview' && (
               <OverviewView
                 progress={progress}
-                dailyNews={dailyNews}
+                dailyNewsIndex={dailyNewsIndex}
                 onStartQuiz={(m, c, max) => void startQuizMode(m, c, max)}
                 onStartQuickTrial={() => void handleStartQuickTrial()}
-                onOpenNewsTab={() => setTab('news')}
+                onOpenNewsPage={(mode, date) => {
+                  if (date) setSelectedNewsDate(date);
+                  setNewsViewMode(mode);
+                  setTab('news');
+                }}
                 onResumeSession={() => {
                   setQuizPaused(false);
                   setTab('quiz');
@@ -611,10 +628,14 @@ export const App: React.FC = () => {
 
             {tab === 'news' && (
               <DailyNewsView
-                news={dailyNews}
+                indexList={dailyNewsIndex}
+                indexLoading={newsLoading}
+                selectedDate={selectedNewsDate}
+                viewMode={newsViewMode}
                 quizzes={quizzes}
-                loading={newsLoading}
                 progress={progress}
+                onSelectIssue={(date) => setSelectedNewsDate(date)}
+                onChangeViewMode={(mode) => setNewsViewMode(mode)}
                 onToggleRead={(id) => {
                   setProgress((prev) => {
                     const next = toggleNewsRead(id, prev);

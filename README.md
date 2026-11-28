@@ -9,13 +9,16 @@
 - **論点・分析**: 公式論点辞書・問題全文の学習段階別検索、忘却曲線管理、14日間学習履歴と再演習
 - **設定・同期**: Firebase Authentication（Google / メール+パスワード）＋ Firestore による端末間同期
 
-## 日刊時事の自動更新と Muse 記事の直接追加
-- `.github/workflows/sync-daily-news.yml`: 毎日 06:30 JST に `scripts/sync-note-rss.mjs` を実行し、`https://note.com/news_literacy/rss` の新着を `public/data/daily_news.json` に蓄積します。
-- note 更新終了後に Muse 生成記事を直接載せる場合は、以下でアプリ内完結の記事を追加できます（既存アーカイブは破壊されません）：
-  ```bash
-  node scripts/add-daily-news.mjs --title "記事タイトル" --category "政治" --summary "要旨" --body "本文" --points "要点1|要点2"
-  ```
-  または GitHub Actions の `workflow_dispatch`（`mode: add-entry`）からも実行可能です。
+## 日刊時事の更新手順（Google Drive 連携）
+Google Drive 上の `YYYY-MM-DD-news.md` を抽出・整形し、最新号を紙面表示（過去日は自動でバックナンバーページ `public/data/news/YYYY-MM-DD.json` へ移動）します。
+```bash
+# Google Drive から検索・取得して反映
+npm run sync:news
+
+# ローカルの Markdown ファイルを指定して取り込む場合
+node scripts/sync-gdrive-news.mjs --file path/to/2026-11-29-news.md
+```
+- 個別号は `?news=YYYY-MM-DD` の URL で直接開けます。
 
 ## 開発コマンド
 ```bash

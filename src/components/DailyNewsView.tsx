@@ -1,42 +1,103 @@
-import React, { useMemo, useState } from 'react';
-import { Bookmark, Check, ExternalLink, Search } from 'lucide-react';
-import { ALL_CATEGORIES } from '../data/dataLoader';
-import { DailyNewsEntry, QuizQuestion, UserProgress } from '../types/app';
-import { findRelatedQuizzesForNews, stripNewsDatePrefix } from '../utils/newsMatcher';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Bookmark, Check, ChevronLeft, ChevronRight, Copy, RotateCcw, Search } from 'lucide-react';
+import { loadDailyNewsIssue } from '../data/dataLoader';
+import {
+  DailyNewsIndexItem,
+  DailyNewsIssue,
+  QuizQuestion,
+  UserProgress,
+} from '../types/app';
+import { findRelatedQuizzesForIssue } from '../utils/newsMatcher';
 import { AdSlot } from './AdSlot';
 
 interface DailyNewsViewProps {
-  news: DailyNewsEntry[];
+  indexList: DailyNewsIndexItem[];
+  indexLoading: boolean;
+  selectedDate: string | null;
+  viewMode: 'issue' | 'archive';
   quizzes: QuizQuestion[];
-  loading: boolean;
   progress: UserProgress;
-  onToggleRead: (newsId: string) => void;
-  onToggleBookmark: (newsId: string) => void;
+  onSelectIssue: (date: string) => void;
+  onChangeViewMode: (mode: 'issue' | 'archive') => void;
+  onToggleRead: (dateKey: string) => void;
+  onToggleBookmark: (dateKey: string) => void;
   onPracticeRelated: (quizIds: string[], label: string) => void;
 }
 
-function formatDateHeading(iso: string): string {
+function formatDateHeading(iso: string, weekday?: string): string {
   const [y, m, d] = iso.split('-').map(Number);
   if (!y || !m || !d) return iso;
+  if (weekday) return `${y}年${m}月${d}日（${weekday}）`;
   const dt = new Date(y, m - 1, d);
   const wd = ['日', '月', '火', '水', '木', '金', '土'][dt.getDay()] ?? '';
   return `${y}年${m}月${d}日（${wd}）`;
 }
 
+function renderFormattedText(text: string): React.ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-[var(--text)]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return part;
+  });
+}
+
 export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
-  news,
+  indexList,
+  indexLoading,
+  selectedDate,
+  viewMode,
   quizzes,
-  loading,
   progress,
+  onSelectIssue,
+  onChangeViewMode,
   onToggleRead,
   onToggleBookmark,
   onPracticeRelated,
 }) => {
-  const [categoryFilter, setCategoryFilter] = useState<string>('すべて');
-  const [query, setQuery] = useState('');
-  const [onlyUnread, setOnlyUnread] = useState(false);
-  const [onlyBookmarked, setOnlyBookmarked] = useState(false);
-  const [expandedBodyIds, setExpandedBodyIds] = useState<Record<string, boolean>>({});
+  const latestDate = indexList[0]?.date || null;
+  const activeDate = selectedDate || latestDate;
+
+  const [issue, setIssue] = useState<DailyNewsIssue | null>(null);
+  const [issueLoading, setIssueLoading] = useState<boolean>(false);
+  const [summaryCatFilter, setSummaryCatFilter] = useState<string>('すべて');
+  const [archiveQuery, setArchiveQuery] = useState<string>('');
+  const [onlyUnread, setOnlyUnread] = useState<boolean>(false);
+  const [onlySaved, setOnlySaved] = useState<boolean>(false);
+  const [copiedDate, setCopiedDate] = useState<string | null>(null);
+
+  // 予想問題の解答状態（問題番号 -> 選択した記号・確定状態）
+  const [qSelections, setQSelections] = useState<Record<number, string>>({});
+  const [qRevealed, setQRevealed] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    setSummaryCatFilter('すべて');
+    setQSelections({});
+    setQRevealed({});
+    if (!activeDate || viewMode !== 'issue') return;
+    let mounted = true;
+    setIssueLoading(true);
+    loadDailyNewsIssue(activeDate)
+      .then((loaded) => {
+        if (!mounted) return;
+        setIssue(loaded);
+        setIssueLoading(false);
+      })
+      .catch(() => {
+        if (mounted) {
+          setIssue(null);
+          setIssueLoading(false);
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [activeDate, viewMode]);
 
   const readSet = useMemo(() => new Set(progress.readNewsIds || []), [progress.readNewsIds]);
   const bookmarkSet = useMemo(
@@ -44,242 +105,506 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
     [progress.bookmarkedNewsIds]
   );
 
-  const filteredNews = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return news.filter((item) => {
-      if (categoryFilter !== 'すべて' && item.category !== categoryFilter) return false;
-      if (onlyUnread && readSet.has(item.id)) return false;
-      if (onlyBookmarked && !bookmarkSet.has(item.id)) return false;
+  const relatedMatch = useMemo(() => {
+    if (!issue) return { quizzes: [], matchedKeywords: [], isExactKeywordMatch: false };
+    return findRelatedQuizzesForIssue(issue, quizzes, 10);
+  }, [issue, quizzes]);
+
+  const filteredArchive = useMemo(() => {
+    const q = archiveQuery.trim().toLowerCase();
+    return indexList.filter((item) => {
+      const idKey = `news-${item.date}`;
+      if (onlyUnread && readSet.has(idKey)) return false;
+      if (onlySaved && !bookmarkSet.has(idKey)) return false;
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
-        (item.summary || '').toLowerCase().includes(q) ||
-        (item.bodyMarkdown || '').toLowerCase().includes(q) ||
-        (item.keyPoints || []).some((p) => p.toLowerCase().includes(q))
+        item.featureTitle.toLowerCase().includes(q) ||
+        item.excerpt.toLowerCase().includes(q) ||
+        item.date.includes(q)
       );
     });
-  }, [news, categoryFilter, onlyUnread, onlyBookmarked, readSet, bookmarkSet, query]);
+  }, [indexList, archiveQuery, onlyUnread, onlySaved, readSet, bookmarkSet]);
 
-  const toggleBody = (id: string) => {
-    setExpandedBodyIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const handleCopyLink = async (date: string) => {
+    const url = `${window.location.origin}${window.location.pathname}?news=${encodeURIComponent(date)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedDate(date);
+      setTimeout(() => setCopiedDate(null), 2000);
+    } catch {
+      // ignore
+    }
   };
+
+  if (indexLoading && indexList.length === 0) {
+    return (
+      <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-6 text-sm text-[var(--dim)]">
+        日刊時事データを読み込んでいます...
+      </div>
+    );
+  }
+
+  if (indexList.length === 0) {
+    return (
+      <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-8 text-center space-y-2">
+        <h2 className="font-serif-jp text-lg font-bold">日刊時事データはまだ登録されていません</h2>
+        <p className="text-xs text-[var(--dim)]">
+          <code>npm run sync:news</code> で Google Drive から <code>YYYY-MM-DD-news.md</code> を取り込むと紙面が表示されます。
+        </p>
+      </div>
+    );
+  }
+
+  const activeIdx = activeDate ? indexList.findIndex((i) => i.date === activeDate) : 0;
+  const newerDate = activeIdx > 0 ? indexList[activeIdx - 1].date : null;
+  const olderDate = activeIdx >= 0 && activeIdx + 1 < indexList.length ? indexList[activeIdx + 1].date : null;
+  const isLatestIssue = activeDate === latestDate;
 
   return (
     <div className="space-y-6">
-      <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--border)] pb-3">
-          <div>
-            <h2 className="font-serif-jp text-xl font-bold">日刊時事アーカイブ</h2>
-            <p className="text-xs text-[var(--dim)] mt-0.5">
-              毎日のニュース要点と収録881問の関連問題を自動で結びつけて確認できます
-            </p>
-          </div>
-          <span className="text-xs text-[var(--dim)] tabular-nums">
-            収録 {news.length} 件
-          </span>
+      {/* 上部ナビ：最新号／指定日号 vs バックナンバー別ページ切替 */}
+      <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (latestDate) onSelectIssue(latestDate);
+              onChangeViewMode('issue');
+            }}
+            className={`px-3.5 py-1.5 text-sm rounded-[4px] border cursor-pointer ${
+              viewMode === 'issue' && isLatestIssue
+                ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+            }`}
+          >
+            最新号（{latestDate ? formatDateHeading(latestDate, indexList[0]?.weekday) : ''}）
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeViewMode('archive')}
+            className={`px-3.5 py-1.5 text-sm rounded-[4px] border cursor-pointer tabular-nums ${
+              viewMode === 'archive'
+                ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+            }`}
+          >
+            バックナンバー一覧（{indexList.length}号）
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5">
-            {['すべて', ...ALL_CATEGORIES].map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategoryFilter(cat)}
-                className={`px-3 py-1 text-xs rounded-[4px] border cursor-pointer ${
-                  categoryFilter === cat
-                    ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
-                    : 'bg-[var(--bg)] text-[var(--dim)] border-[var(--border)] hover:text-[var(--text)]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+        {viewMode === 'issue' && indexList.length > 1 && (
+          <div className="flex items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              disabled={!newerDate}
+              onClick={() => newerDate && onSelectIssue(newerDate)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[var(--border)] rounded-[4px] disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              新しい号
+            </button>
+            <button
+              type="button"
+              disabled={!olderDate}
+              onClick={() => olderDate && onSelectIssue(olderDate)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[var(--border)] rounded-[4px] disabled:opacity-40 cursor-pointer"
+            >
+              前の号
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
           </div>
+        )}
+      </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-1.5 text-xs text-[var(--dim)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={onlyUnread}
-                onChange={(e) => setOnlyUnread(e.target.checked)}
-              />
-              未読のみ
-            </label>
-            <label className="inline-flex items-center gap-1.5 text-xs text-[var(--dim)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={onlyBookmarked}
-                onChange={(e) => setOnlyBookmarked(e.target.checked)}
-              />
-              保存のみ
-            </label>
+      {/* ページB：バックナンバー一覧ページ */}
+      {viewMode === 'archive' ? (
+        <div className="space-y-4">
+          <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <label className="inline-flex items-center gap-1.5 text-[var(--dim)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyUnread}
+                  onChange={(e) => setOnlyUnread(e.target.checked)}
+                />
+                未読のみ
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-[var(--dim)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlySaved}
+                  onChange={(e) => setOnlySaved(e.target.checked)}
+                />
+                保存のみ
+              </label>
+            </div>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-[var(--dim)] absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="記事・語句を検索"
-                className="pl-8 pr-3 py-1.5 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--bg)] w-44 sm:w-52"
+                value={archiveQuery}
+                onChange={(e) => setArchiveQuery(e.target.value)}
+                placeholder="日付・重要事項・語句で検索"
+                className="pl-8 pr-3 py-1.5 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--bg)] w-56"
               />
             </div>
           </div>
-        </div>
-      </section>
 
-      {loading && news.length === 0 ? (
-        <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-6 text-sm text-[var(--dim)]">
-          日刊時事データを読み込んでいます...
+          <div className="divide-y divide-[var(--border)] border border-[var(--border)] bg-[var(--surface)] rounded-[4px]">
+            {filteredArchive.length === 0 ? (
+              <div className="p-8 text-center text-sm text-[var(--dim)]">
+                該当するバックナンバーはありません。
+              </div>
+            ) : (
+              filteredArchive.map((item) => {
+                const idKey = `news-${item.date}`;
+                const isRead = readSet.has(idKey);
+                const isSaved = bookmarkSet.has(idKey);
+                const isLatest = item.date === latestDate;
+                return (
+                  <div
+                    key={item.date}
+                    className="p-5 flex flex-wrap items-start justify-between gap-4 hover:bg-[var(--surface-alt)]/40"
+                  >
+                    <div className="space-y-1.5 flex-1 min-w-[240px]">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-bold tabular-nums">
+                          {formatDateHeading(item.date, item.weekday)}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 border rounded-[3px] ${
+                            isLatest
+                              ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--border)] text-[var(--dim)]'
+                          }`}
+                        >
+                          {isLatest ? '最新号' : 'バックナンバー'}
+                        </span>
+                        {isRead && (
+                          <span className="px-1.5 py-0.5 border border-[var(--ok)]/50 text-[var(--ok)] rounded-[3px]">
+                            既読
+                          </span>
+                        )}
+                        {isSaved && (
+                          <span className="px-1.5 py-0.5 border border-[var(--border)] text-[var(--dim)] rounded-[3px]">
+                            保存済
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="font-serif-jp text-base font-bold">
+                        {item.featureTitle || item.title}
+                      </h3>
+                      <p className="text-xs text-[var(--dim)] leading-relaxed">{item.excerpt}…</p>
+                      <div className="text-[11px] text-[var(--dim)] tabular-nums">
+                        ニュースまとめ {item.newsItemCount}本（{item.categories.join('・')}） / 予想問題 {item.questionCount}問
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectIssue(item.date);
+                        onChangeViewMode('issue');
+                      }}
+                      className="shrink-0 px-4 py-2 text-xs font-medium border border-[var(--border-strong)] rounded-[4px] bg-[var(--bg)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+                    >
+                      この号を読む →
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
-      ) : filteredNews.length === 0 ? (
-        <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-8 text-center text-sm text-[var(--dim)]">
-          条件に一致する記事はありません。
+      ) : issueLoading || !issue ? (
+        <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-6 text-sm text-[var(--dim)]">
+          紙面データを読み込んでいます...
         </div>
       ) : (
-        <div className="space-y-4">
-          {filteredNews.map((entry) => {
-            const isRead = readSet.has(entry.id);
-            const isBookmarked = bookmarkSet.has(entry.id);
-            const cleanHeadline = stripNewsDatePrefix(entry.title);
-            const match = findRelatedQuizzesForNews(entry, quizzes, 10);
-            const isExpanded = Boolean(expandedBodyIds[entry.id]);
+        /* ページA：選択号（デフォルトは最新号）の全内容紙面ビュー */
+        <div className="space-y-8">
+          {!isLatestIssue && (
+            <div className="border border-[var(--border)] border-l-4 border-l-[var(--info)] bg-[var(--surface)] rounded-[4px] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span>
+                現在は <strong>{formatDateHeading(issue.date, issue.weekday)}</strong> のバックナンバーを表示しています。
+              </span>
+              <button
+                type="button"
+                onClick={() => latestDate && onSelectIssue(latestDate)}
+                className="text-[var(--info)] underline cursor-pointer"
+              >
+                最新号へ戻る
+              </button>
+            </div>
+          )}
 
-            return (
-              <article
-                key={entry.id}
-                className={`border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-3 ${
-                  isRead ? 'opacity-80' : ''
+          {/* 紙面ヘッダー */}
+          <header className="border-b-2 border-[var(--text)] pb-4 flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="text-xs text-[var(--dim)] tabular-nums">
+                {formatDateHeading(issue.date, issue.weekday)} ・ 収録 {issue.newsItemCount}本 / 予想問題 {issue.questionCount}問
+              </div>
+              <h2 className="font-serif-jp text-xl sm:text-2xl font-bold">{issue.title}</h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => void handleCopyLink(issue.date)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[var(--border)] rounded-[4px] text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                {copiedDate === issue.date ? 'コピー済' : 'URLコピー'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleRead(`news-${issue.date}`)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 border rounded-[4px] cursor-pointer ${
+                  readSet.has(`news-${issue.date}`)
+                    ? 'border-[var(--ok)] text-[var(--ok)] bg-[var(--ok-soft)]'
+                    : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--dim)]">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="tabular-nums font-medium text-[var(--text)]">
-                      {formatDateHeading(entry.date)}
-                    </span>
-                    <span className="px-2 py-0.5 border border-[var(--border)] bg-[var(--surface-alt)] rounded-[3px] text-[var(--text)]">
-                      {entry.category}
-                    </span>
-                    {entry.sourceLabel && (
-                      <span className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px]">
-                        {entry.sourceLabel}
-                      </span>
-                    )}
-                  </div>
+                <Check className="w-3.5 h-3.5" />
+                {readSet.has(`news-${issue.date}`) ? '既読' : '既読にする'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleBookmark(`news-${issue.date}`)}
+                className={`p-1.5 border rounded-[4px] cursor-pointer ${
+                  bookmarkSet.has(`news-${issue.date}`)
+                    ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-soft)]'
+                    : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                }`}
+                aria-label="この号を保存"
+                title="この号を保存"
+              >
+                <Bookmark
+                  className="w-4 h-4"
+                  fill={bookmarkSet.has(`news-${issue.date}`) ? 'currentColor' : 'none'}
+                />
+              </button>
+            </div>
+          </header>
 
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onToggleRead(entry.id)}
-                      className={`inline-flex items-center gap-1 px-2 py-1 border rounded-[3px] cursor-pointer ${
-                        isRead
-                          ? 'border-[var(--ok)] text-[var(--ok)] bg-[var(--ok-soft)]'
-                          : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <Check className="w-3 h-3" />
-                      {isRead ? '既読' : '未読'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onToggleBookmark(entry.id)}
-                      className={`p-1 border rounded-[3px] cursor-pointer ${
-                        isBookmarked
-                          ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-soft)]'
-                          : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
-                      }`}
-                      aria-label="記事を保存"
-                      title="記事を保存"
-                    >
-                      <Bookmark className="w-3.5 h-3.5" fill={isBookmarked ? 'currentColor' : 'none'} />
-                    </button>
-                  </div>
-                </div>
+          {/* 第1部：今日のニュースまとめ（全分野・全文） */}
+          <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
+              <h3 className="font-serif-jp text-lg sm:text-xl font-bold">今日のニュースまとめ</h3>
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                {['すべて', ...issue.categories].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSummaryCatFilter(cat)}
+                    className={`px-2.5 py-1 border rounded-[4px] cursor-pointer ${
+                      summaryCatFilter === cat
+                        ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                        : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-                <h3 className="font-serif-jp text-base sm:text-lg font-bold leading-snug text-[var(--text)]">
-                  {cleanHeadline}
+            <div className="space-y-6">
+              {issue.summarySections
+                .filter((sec) => summaryCatFilter === 'すべて' || sec.category === summaryCatFilter)
+                .map((sec) => (
+                  <div key={sec.category} className="space-y-3">
+                    <h4 className="inline-block text-xs font-bold tracking-wider px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--surface-alt)] rounded-[3px]">
+                      {sec.category}
+                    </h4>
+                    <div className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-[4px]">
+                      {sec.items.map((item, idx) => (
+                        <div key={idx} className="p-4 space-y-1.5 text-sm leading-relaxed text-[var(--dim)]">
+                          <p>{renderFormattedText(item.text)}</p>
+                          {item.source && (
+                            <div className="text-[11px] text-[var(--dim)]">出典：{item.source}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </section>
+
+          {/* 第2部：今日の重要事項（特集全文） */}
+          {issue.featureSections.length > 0 && (
+            <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 sm:p-6 space-y-6">
+              <div className="border-b border-[var(--border)] pb-3">
+                <div className="text-xs text-[var(--accent)] font-medium">今日の重要事項</div>
+                <h3 className="font-serif-jp text-xl sm:text-2xl font-bold mt-1">
+                  {issue.featureTitle}
                 </h3>
+              </div>
 
-                {entry.summary && (
-                  <p className="text-sm text-[var(--dim)] leading-relaxed">{entry.summary}</p>
-                )}
-
-                {entry.keyPoints && entry.keyPoints.length > 0 && (
-                  <ul className="pl-4 border-l-2 border-[var(--border-strong)] space-y-1 text-xs text-[var(--text)]">
-                    {entry.keyPoints.map((pt, idx) => (
-                      <li key={idx}>・{pt}</li>
-                    ))}
-                  </ul>
-                )}
-
-                {entry.bodyMarkdown && isExpanded && (
-                  <div className="p-4 border border-[var(--border)] bg-[var(--bg)] rounded-[4px] text-sm leading-relaxed whitespace-pre-line">
-                    {entry.bodyMarkdown}
+              <div className="space-y-6">
+                {issue.featureSections.map((sec) => (
+                  <div key={sec.heading} className="space-y-3">
+                    <h4 className="font-serif-jp text-base sm:text-lg font-bold border-l-2 border-[var(--accent)] pl-3">
+                      {sec.heading}
+                    </h4>
+                    <div className="space-y-3 text-sm leading-relaxed text-[var(--dim)]">
+                      {sec.paragraphs.map((p, idx) => (
+                        <div key={idx} className="space-y-1">
+                          <p>{renderFormattedText(p.text)}</p>
+                          {p.source && (
+                            <div className="text-[11px] text-[var(--dim)]">出典：{p.source}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                )}
+                ))}
+              </div>
+            </section>
+          )}
 
-                <div className="pt-2 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {match.matchedKeywords.length > 0 && (
-                      <>
-                        <span className="text-[var(--dim)]">関連語句:</span>
-                        {match.matchedKeywords.map((kw) => (
-                          <span
-                            key={kw}
-                            className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--dim)]"
+          {/* 第3部：予想問題（インタラクティブ演習） */}
+          {issue.practiceQuestions.length > 0 && (
+            <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 sm:p-6 space-y-5">
+              <div className="border-b border-[var(--border)] pb-3 flex items-baseline justify-between">
+                <h3 className="font-serif-jp text-lg sm:text-xl font-bold">今日の予想問題</h3>
+                <span className="text-xs text-[var(--dim)]">選択肢を選んで答え合わせできます</span>
+              </div>
+
+              <div className="space-y-6">
+                {issue.practiceQuestions.map((pq) => {
+                  const picked = qSelections[pq.number] || '';
+                  const revealed = Boolean(qRevealed[pq.number]);
+                  const isRight = picked === pq.answer;
+
+                  return (
+                    <div
+                      key={pq.number}
+                      className="p-4 sm:p-5 border border-[var(--border)] bg-[var(--bg)] rounded-[4px] space-y-4"
+                    >
+                      <div className="text-sm sm:text-base font-medium leading-relaxed">
+                        <span className="font-bold mr-2">問{pq.number}.</span>
+                        {pq.question}
+                      </div>
+
+                      <div className="space-y-2">
+                        {pq.options.map((opt) => {
+                          const isSelected = picked === opt.key;
+                          const isAns = opt.key === pq.answer;
+                          let cls = 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]';
+                          if (revealed) {
+                            if (isAns) cls = 'border-[var(--ok)] bg-[var(--ok-soft)]';
+                            else if (isSelected && !isAns) cls = 'border-[var(--accent)] bg-[var(--accent-soft)]';
+                          } else if (isSelected) {
+                            cls = 'border-[var(--text)] bg-[var(--surface-alt)]';
+                          }
+
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              disabled={revealed}
+                              aria-pressed={isSelected}
+                              onClick={() =>
+                                setQSelections((prev) => ({
+                                  ...prev,
+                                  [pq.number]: prev[pq.number] === opt.key ? '' : opt.key,
+                                }))
+                              }
+                              className={`w-full text-left p-3 border rounded-[4px] flex items-start gap-3 text-sm ${cls} ${
+                                revealed ? 'cursor-default' : 'cursor-pointer'
+                              }`}
+                            >
+                              <span className="shrink-0 w-6 h-6 border border-[var(--border-strong)] rounded-[3px] flex items-center justify-center text-xs font-bold bg-[var(--surface)]">
+                                {opt.key}
+                              </span>
+                              <span className="leading-relaxed flex-1">{opt.text}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {!revealed ? (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            disabled={!picked}
+                            onClick={() =>
+                              setQRevealed((prev) => ({ ...prev, [pq.number]: true }))
+                            }
+                            className="px-4 py-2 text-xs font-medium bg-[var(--accent)] text-white rounded-[4px] disabled:opacity-40 cursor-pointer"
                           >
-                            {kw}
-                          </span>
-                        ))}
-                      </>
-                    )}
-                  </div>
+                            答え合わせ
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="pt-3 border-t border-[var(--border)] space-y-2 text-xs leading-relaxed">
+                          <div className="flex items-center justify-between">
+                            <span className={`text-sm font-bold ${isRight ? 'text-[var(--ok)]' : 'text-[var(--accent)]'}`}>
+                              {isRight ? '正解' : '不正解'}（正答：{pq.answer}）
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQSelections((prev) => ({ ...prev, [pq.number]: '' }));
+                                setQRevealed((prev) => ({ ...prev, [pq.number]: false }));
+                              }}
+                              className="inline-flex items-center gap-1 text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              解き直す
+                            </button>
+                          </div>
+                          <p className="text-sm text-[var(--dim)] leading-relaxed">
+                            {renderFormattedText(pq.explanation)}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
-                  <div className="flex flex-wrap items-center gap-3">
-                    {entry.bodyMarkdown && (
-                      <button
-                        type="button"
-                        onClick={() => toggleBody(entry.id)}
-                        className="text-[var(--text)] underline cursor-pointer"
+          {/* 第4部：収録881問との関連演習 */}
+          {relatedMatch.quizzes.length > 0 && (
+            <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="text-sm font-bold">この記事の内容に関連する収録問題</div>
+                {relatedMatch.matchedKeywords.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-[var(--dim)]">抽出語句:</span>
+                    {relatedMatch.matchedKeywords.map((kw) => (
+                      <span
+                        key={kw}
+                        className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--dim)]"
                       >
-                        {isExpanded ? '本文を閉じる' : '本文を読む'}
-                      </button>
-                    )}
-                    {entry.sourceUrl && (
-                      <a
-                        href={entry.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[var(--dim)] hover:text-[var(--text)] hover:underline"
-                      >
-                        note で読む
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                    {match.quizzes.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onPracticeRelated(
-                            match.quizzes.map((q) => q.id),
-                            `時事関連: ${cleanHeadline.slice(0, 22)}`
-                          )
-                        }
-                        className="text-[var(--info)] font-medium hover:underline cursor-pointer tabular-nums"
-                      >
-                        {match.isExactKeywordMatch
-                          ? `関連問題（${match.quizzes.length}問）を解く →`
-                          : `同分野（${entry.category} ${match.quizzes.length}問）を解く →`}
-                      </button>
-                    )}
+                        {kw}
+                      </span>
+                    ))}
                   </div>
-                </div>
-              </article>
-            );
-          })}
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onPracticeRelated(
+                    relatedMatch.quizzes.map((q) => q.id),
+                    `日刊時事: ${issue.featureTitle.slice(0, 20)}`
+                  )
+                }
+                className="px-4 py-2.5 text-sm font-medium bg-[var(--text)] text-[var(--bg)] rounded-[4px] cursor-pointer tabular-nums"
+              >
+                関連問題（{relatedMatch.quizzes.length}問）を演習する →
+              </button>
+            </section>
+          )}
+
+          <AdSlot placement="reference" />
         </div>
       )}
-
-      <AdSlot placement="reference" />
     </div>
   );
 };
