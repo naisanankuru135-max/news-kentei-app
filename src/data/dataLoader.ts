@@ -7,16 +7,16 @@ export interface CategoryMeta {
 }
 
 export const CATEGORY_META: readonly CategoryMeta[] = [
-  { category: '政治', file: 'politics.json', count: 152 },
-  { category: '経済', file: 'economics.json', count: 206 },
-  { category: '国際', file: 'international.json', count: 152 },
-  { category: '暮らし', file: 'livelihood.json', count: 128 },
-  { category: '社会環境', file: 'social.json', count: 243 },
+  { category: '政治', file: 'politics.json', count: 222 },
+  { category: '経済', file: 'economics.json', count: 269 },
+  { category: '国際', file: 'international.json', count: 224 },
+  { category: '暮らし', file: 'livelihood.json', count: 167 },
+  { category: '社会環境', file: 'social.json', count: 329 },
 ] as const;
 
 export const ALL_CATEGORIES: string[] = CATEGORY_META.map((c) => c.category);
 export const TOTAL_QUIZ_COUNT = CATEGORY_META.reduce((sum, c) => sum + c.count, 0);
-export const TOTAL_FACT_COUNT = 1694;
+export const TOTAL_FACT_COUNT = 2120;
 
 const categoryCache = new Map<string, QuizQuestion[]>();
 const categoryInflight = new Map<string, Promise<QuizQuestion[]>>();

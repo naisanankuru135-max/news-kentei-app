@@ -726,7 +726,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
             </section>
           )}
 
-          {/* 第4部：収録881問との関連演習 */}
+          {/* 第4部：収録問題との関連演習 */}
           {relatedMatch.quizzes.length > 0 && (
             <section className="no-print border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1.5">

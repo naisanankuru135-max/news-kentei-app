@@ -22,7 +22,7 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
   </text>
 
   <text x="104" y="328" font-family="Yu Gothic, Meiryo, sans-serif" font-size="30" font-weight="500" fill="#68655e">
-    全881問演習・1,694公式論点辞書・忘却曲線復習・日刊時事
+    全1,211問演習・2,120公式論点辞書・忘却曲線復習・日刊時事
   </text>
 
   <g font-family="Yu Gothic, Meiryo, sans-serif" font-size="24" font-weight="600" fill="#1a1917">

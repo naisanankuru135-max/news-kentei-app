@@ -6,6 +6,7 @@ import {
   sendFeedback,
 } from '../services/feedbackService';
 import { LegalPageType } from '../utils/urlState';
+import { TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
 
 export type { LegalPageType };
 
@@ -258,7 +259,7 @@ export const LegalView: React.FC<LegalViewProps> = ({
           <section className="space-y-2">
             <h3 className="font-bold">ニュース検定 総合学習帳とは</h3>
             <p className="text-[var(--dim)]">
-              政治・経済・国際・暮らし・社会環境の5分野にわたる演習問題（881問）と公式論点インデックス（1,694件）、忘却曲線に基づく5段階の復習スケジュール、45問の本番形式模試、日々の時事整理（日刊時事）を1つにまとめた Web 学習帳です。
+              政治・経済・国際・暮らし・社会環境の5分野にわたる演習問題（{TOTAL_QUIZ_COUNT.toLocaleString('ja-JP')}問）と公式論点インデックス（{TOTAL_FACT_COUNT.toLocaleString('ja-JP')}件）、忘却曲線に基づく5段階の復習スケジュール、45問の本番形式模試、日々の時事整理（日刊時事）を1つにまとめた Web 学習帳です。
             </p>
           </section>
 

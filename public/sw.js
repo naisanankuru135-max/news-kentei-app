@@ -1,4 +1,4 @@
-const CACHE_NAME = 'news-kentei-cache-v1';
+const CACHE_NAME = 'news-kentei-cache-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -58,7 +58,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Quizzes, facts, daily news JSON & WebP images (/data/*): Stale-While-Revalidate
+  // Quizzes, facts, daily news JSON (/data/*.json): Network-First with cache fallback so updates apply immediately
+  if (url.pathname.includes('/data/') && url.pathname.endsWith('.json')) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Daily news WebP images (/data/daily_news_images/* etc.): Stale-While-Revalidate
   if (url.pathname.includes('/data/')) {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
