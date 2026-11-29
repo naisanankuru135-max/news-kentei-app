@@ -89,6 +89,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
   const [qSelections, setQSelections] = useState<Record<number, string>>({});
   const [qRevealed, setQRevealed] = useState<Record<number, boolean>>({});
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
 
   useEffect(() => {
     setSummaryCatFilter('すべて');
@@ -113,7 +114,7 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
     return () => {
       mounted = false;
     };
-  }, [activeDate, viewMode]);
+  }, [activeDate, viewMode, reloadNonce]);
 
   const galleryItems = useMemo(() => {
     if (!issue) return [];
@@ -398,9 +399,23 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
             )}
           </div>
         </div>
-      ) : issueLoading || !issue ? (
+      ) : issueLoading ? (
         <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-6 text-sm text-[var(--dim)]">
           紙面データを読み込んでいます...
+        </div>
+      ) : !issue ? (
+        <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-6 space-y-3">
+          <p className="text-sm text-[var(--dim)]">
+            紙面データを読み込めませんでした。ネットワーク接続（またはローカルプレビューサーバーの起動）を確認のうえ、再読み込みしてください。
+          </p>
+          <button
+            type="button"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium border border-[var(--border-strong)] rounded-[4px] bg-[var(--bg)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            再読み込み
+          </button>
         </div>
       ) : (
         /* ページA：選択号（デフォルトは最新号）の全内容紙面ビュー */

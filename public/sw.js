@@ -69,12 +69,21 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(request))
+        .catch(() =>
+          caches.match(request).then(
+            (cached) =>
+              cached ||
+              new Response(JSON.stringify({ error: 'offline' }), {
+                status: 503,
+                headers: { 'Content-Type': 'application/json' },
+              })
+          )
+        )
     );
     return;
   }
 
-  // Daily news WebP images (/data/daily_news_images/* etc.): Stale-While-Revalidate
+  // Daily news WebP images (/data/news/images/* etc.): Stale-While-Revalidate
   if (url.pathname.includes('/data/')) {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
@@ -84,7 +93,7 @@ self.addEventListener('fetch', (event) => {
               if (res.ok) cache.put(request, res.clone());
               return res;
             })
-            .catch(() => cached);
+            .catch(() => cached || Response.error());
           return cached || networkPromise;
         })
       )
