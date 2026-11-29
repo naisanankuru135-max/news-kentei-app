@@ -1,17 +1,26 @@
 import React, { useMemo, useState } from 'react';
-import { CATEGORY_META, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT, dataUrl } from '../data/dataLoader';
+import { TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT, dataUrl } from '../data/dataLoader';
 import {
   DailyNewsIndexItem,
   ExamTarget,
   ManualMockRecord,
   QuizMode,
+  QuizQuestion,
+  StudyCourseId,
   UserProgress,
 } from '../types/app';
 import { getTodayString, getTodayStudyCount } from '../utils/storage';
+import {
+  DEFAULT_STUDY_COURSE,
+  STUDY_COURSES,
+  computeCourseAndGlobalStats,
+  filterQuizzesByCourse,
+} from '../utils/studyCourses';
 import { AdSlot } from './AdSlot';
 
 interface OverviewViewProps {
   progress: UserProgress;
+  quizzes: QuizQuestion[];
   dailyNewsIndex: DailyNewsIndexItem[];
   onStartQuiz: (mode: QuizMode, category?: string, maxCount?: number) => void;
   onStartQuickTrial: () => void;
@@ -21,6 +30,7 @@ interface OverviewViewProps {
   onUpsertManualMock: (record: ManualMockRecord) => void;
   onDeleteManualMock: (id: string) => void;
   onUpdateExamTarget: (target: ExamTarget) => void;
+  onChangeStudyCourse: (course: StudyCourseId) => void;
 }
 
 function daysUntilDate(dateStr: string): number | null {
@@ -51,6 +61,7 @@ function formatJapaneseDate(iso: string): string {
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   progress,
+  quizzes,
   dailyNewsIndex,
   onStartQuiz,
   onStartQuickTrial,
@@ -60,12 +71,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onUpsertManualMock,
   onDeleteManualMock,
   onUpdateExamTarget,
+  onChangeStudyCourse,
 }) => {
   const today = getTodayString();
   const todayCount = getTodayStudyCount(progress);
   const dailyGoal = progress.dailyGoal || 30;
+  const activeCourse: StudyCourseId = progress.studyCourse || DEFAULT_STUDY_COURSE;
   const examTarget = progress.examTarget || {
-    title: 'ニュース時事能力検定',
+    title: 'ニュース時事能力検定 2級',
     date: '',
     venueNote: '',
   };
@@ -81,49 +94,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [mockLabel, setMockLabel] = useState('');
   const [mockDate, setMockDate] = useState(today);
   const [mockScore, setMockScore] = useState('');
-  const [mockMax, setMockMax] = useState('45');
+  const [mockMax, setMockMax] = useState('40');
   const [mockNote, setMockNote] = useState('');
   const [confirmDeleteMockId, setConfirmDeleteMockId] = useState<string | null>(null);
 
-  const stats = useMemo(() => {
-    const historyValues = Object.values(progress.history || {});
-    const solvedCount = historyValues.length;
-    const correctCount = historyValues.filter((h) => h.isFullyCorrect).length;
-    const wrongCount = historyValues.filter((h) => !h.isFullyCorrect).length;
-    const dueReviewCount = Object.values(progress.spacedRepetition || {}).filter(
-      (i) => i.currentStage !== 'completed' && i.nextReviewDate && i.nextReviewDate <= today
-    ).length;
-    const unattemptedCount = Math.max(0, TOTAL_QUIZ_COUNT - solvedCount);
+  const stats = useMemo(
+    () => computeCourseAndGlobalStats(quizzes, progress, activeCourse, today),
+    [quizzes, progress, activeCourse, today]
+  );
 
-    const catSolvedMap = new Map<string, { solved: number; correct: number }>();
-    for (const h of historyValues) {
-      const cur = catSolvedMap.get(h.category) || { solved: 0, correct: 0 };
-      cur.solved += 1;
-      if (h.isFullyCorrect) cur.correct += 1;
-      catSolvedMap.set(h.category, cur);
+  const courseCountsMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const c of STUDY_COURSES) {
+      map[c.id] =
+        quizzes.length > 0 ? filterQuizzesByCourse(quizzes, c.id).length : c.fallbackTotal;
     }
-
-    const byCategory = CATEGORY_META.map((meta) => {
-      const counts = catSolvedMap.get(meta.category) || { solved: 0, correct: 0 };
-      return {
-        category: meta.category,
-        total: meta.count,
-        solved: counts.solved,
-        correct: counts.correct,
-        accuracy: counts.solved > 0 ? Math.round((counts.correct / counts.solved) * 100) : 0,
-      };
-    });
-
-    return {
-      total: TOTAL_QUIZ_COUNT,
-      solvedCount,
-      correctCount,
-      wrongCount,
-      dueReviewCount,
-      unattemptedCount,
-      byCategory,
-    };
-  }, [progress, today]);
+    return map;
+  }, [quizzes]);
 
   const combinedMocks = useMemo(() => {
     const auto = (progress.mockHistory || []).map((m) => ({
@@ -165,7 +152,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     setMockLabel('');
     setMockDate(today);
     setMockScore('');
-    setMockMax('45');
+    setMockMax('40');
     setMockNote('');
     setShowMockForm(true);
   };
@@ -198,20 +185,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   };
 
   const goalRatio = Math.min(100, Math.round((todayCount / dailyGoal) * 100));
-  const masteryRatio = Math.round((stats.correctCount / Math.max(1, stats.total)) * 100);
 
   return (
     <div className="space-y-8">
       {/* 初回訪問者向けイントロ（まだ1問も解いていない場合） */}
-      {stats.solvedCount === 0 && !progress.activeSession && (
+      {stats.allSolved === 0 && !progress.activeSession && (
         <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
             <div className="text-xs font-medium text-[var(--dim)]">登録不要・すぐ使える演習帳</div>
             <h2 className="font-serif-jp text-lg sm:text-xl font-bold">
-              全{TOTAL_QUIZ_COUNT}問の分野別問題と{TOTAL_FACT_COUNT.toLocaleString()}件の論点索引
+              全{TOTAL_QUIZ_COUNT.toLocaleString()}問の時事クイズと{TOTAL_FACT_COUNT.toLocaleString()}件の論点索引
             </h2>
             <p className="text-xs sm:text-sm text-[var(--dim)] leading-relaxed">
-              政治・経済・国際・暮らし・社会環境の演習、忘却曲線に沿った5段階復習、45問の本番模試をブラウザだけで進められます。解答データは端末内に自動保存され、任意でクラウド同期も可能です。
+              ニュース検定（3〜1級）や公務員・教員採用試験の目標コースに合わせて出題範囲を段階調整でき、40問の本番模試・忘却曲線復習・全問チャレンジ進捗をブラウザだけで進められます。
             </p>
           </div>
           <button
@@ -334,13 +320,99 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </section>
       )}
 
+      {/* 目標コース・出題範囲切替（級別MAX拡大＆公務員・教員採用対応） */}
+      <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-3">
+          <div>
+            <h3 className="font-serif-jp text-lg font-bold">目標コース・難易度・試験別分類</h3>
+            <p className="text-xs text-[var(--dim)] mt-0.5">
+              現在: <strong className="text-[var(--text)]">{stats.courseMeta.label}</strong>
+              （出題対象 MAX <strong className="text-[var(--text)] tabular-nums">{stats.courseTotal.toLocaleString()}問</strong>
+              {' '}— {stats.courseMeta.description}）
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <div className="text-[11px] font-medium text-[var(--dim)] mb-1.5">
+              ニュース検定（級が上がるほど出題範囲MAXが段階的に拡大）
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {STUDY_COURSES.filter((c) => c.group === 'kentei').map((c) => {
+                const active = activeCourse === c.id;
+                const maxCount = courseCountsMap[c.id] ?? c.fallbackTotal;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeStudyCourse(c.id)}
+                    className={`text-left px-3 py-2.5 border rounded-[4px] transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]/60 text-[var(--text)]'
+                        : 'border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <div className="flex items-baseline justify-between gap-1">
+                      <span className={`text-sm font-bold ${active ? 'text-[var(--accent)]' : ''}`}>
+                        {c.shortLabel}
+                      </span>
+                      <span className="text-xs font-medium tabular-nums text-[var(--dim)]">
+                        MAX {maxCount.toLocaleString()}問
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--dim)] mt-0.5">{c.scopeLabel}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-medium text-[var(--dim)] mb-1.5">
+              採用試験向け（受験分野に合わせて重点時事を抽出）
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {STUDY_COURSES.filter((c) => c.group === 'exam').map((c) => {
+                const active = activeCourse === c.id;
+                const maxCount = courseCountsMap[c.id] ?? c.fallbackTotal;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeStudyCourse(c.id)}
+                    className={`text-left px-3 py-2.5 border rounded-[4px] transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[var(--info)] bg-[var(--info-soft)]/50 text-[var(--text)]'
+                        : 'border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className={`text-sm font-bold ${active ? 'text-[var(--info)]' : ''}`}>
+                        {c.label}
+                      </span>
+                      <span className="text-xs font-medium tabular-nums text-[var(--dim)]">
+                        MAX {maxCount.toLocaleString()}問
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--dim)] mt-0.5">{c.description}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* 本日の進捗 & クイック演習 */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-5">
-          <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-3">
             <h3 className="font-serif-jp text-lg font-bold">本日の学習状況</h3>
             <span className="text-xs text-[var(--dim)] tabular-nums">
-              連続学習 {progress.streak?.current || 0} 日
+              連続学習 {progress.streak?.current || 0} 日 ・ 目標: {stats.courseMeta.shortLabel}
             </span>
           </div>
 
@@ -353,44 +425,93 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
             </div>
             <div>
-              <div className="text-xs text-[var(--dim)]">全問カバー率</div>
+              <div className="text-xs text-[var(--dim)]">目標範囲進捗</div>
               <div className="text-2xl font-bold tabular-nums mt-0.5">
-                {stats.solvedCount}
-                <span className="text-sm font-normal text-[var(--dim)]"> / {stats.total}</span>
+                {stats.courseSolved}
+                <span className="text-sm font-normal text-[var(--dim)]"> / {stats.courseTotal}</span>
               </div>
             </div>
             <div>
-              <div className="text-xs text-[var(--dim)]">正解定着</div>
+              <div className="text-xs text-[var(--dim)]">全問中 解答済</div>
               <div className="text-2xl font-bold tabular-nums text-[var(--ok)] mt-0.5">
-                {masteryRatio}%
+                {stats.allSolved}
+                <span className="text-sm font-normal text-[var(--dim)]"> / {stats.allTotal}</span>
               </div>
             </div>
             <div>
               <div className="text-xs text-[var(--dim)]">復習待ち</div>
               <div className="text-2xl font-bold tabular-nums text-[var(--accent)] mt-0.5">
-                {stats.dueReviewCount}問
+                {stats.courseDue}問
               </div>
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-xs text-[var(--dim)] tabular-nums">
-              <span>デイリー目標達成度</span>
-              <span>{goalRatio}%</span>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs text-[var(--dim)] tabular-nums">
+                <span>デイリー目標達成度（{todayCount} / {dailyGoal}問）</span>
+                <span>{goalRatio}%</span>
+              </div>
+              <div className="h-2 w-full bg-[var(--surface-alt)] rounded-full overflow-hidden border border-[var(--border)]">
+                <div
+                  className="h-full bg-[var(--accent)] transition-[width] duration-300"
+                  style={{ width: `${goalRatio}%` }}
+                />
+              </div>
             </div>
-            <div className="h-2 w-full bg-[var(--surface-alt)] rounded-full overflow-hidden border border-[var(--border)]">
-              <div
-                className="h-full bg-[var(--accent)] transition-[width] duration-300"
-                style={{ width: `${goalRatio}%` }}
-              />
+
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs text-[var(--dim)] tabular-nums">
+                <span>
+                  目標コース進捗（{stats.courseMeta.shortLabel}: {stats.courseSolved} / {stats.courseTotal}問）
+                </span>
+                <span>{stats.courseCoveragePct}%</span>
+              </div>
+              <div className="h-2 w-full bg-[var(--surface-alt)] rounded-full overflow-hidden border border-[var(--border)]">
+                <div
+                  className="h-full bg-[var(--info)] transition-[width] duration-300"
+                  style={{ width: `${stats.courseCoveragePct}%` }}
+                />
+              </div>
+            </div>
+
+            {/* 全問チャレンジ進捗（モチベ可視化） */}
+            <div className="p-3 border border-[var(--border)] bg-[var(--bg)] rounded-[4px] space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs tabular-nums">
+                <span className="font-bold text-[var(--text)]">
+                  全問チャレンジ: 全{stats.allTotal.toLocaleString()}問中 {stats.allSolved.toLocaleString()}問 解答済み（{stats.allCoveragePct}%）
+                </span>
+                <span className="text-[var(--dim)]">
+                  正解 {stats.allCorrect.toLocaleString()}問 / 残り {stats.allRemaining.toLocaleString()}問
+                </span>
+              </div>
+              <div className="h-2 w-full bg-[var(--surface-alt)] rounded-full overflow-hidden border border-[var(--border)]">
+                <div
+                  className="h-full bg-[var(--ok)] transition-[width] duration-300"
+                  style={{ width: `${stats.allCoveragePct}%` }}
+                />
+              </div>
+              {quizzes.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px] tabular-nums text-[var(--dim)]">
+                  {stats.gradeBreakdown.map((g) => (
+                    <span
+                      key={g.grade}
+                      className="px-2 py-0.5 border border-[var(--border)] bg-[var(--surface)] rounded-[3px]"
+                    >
+                      {g.label}問題: {g.solved}/{g.total}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         <div className="lg:col-span-5 border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 flex flex-col justify-between gap-3">
-          <h3 className="font-serif-jp text-lg font-bold border-b border-[var(--border)] pb-3">
-            学習メニュー
-          </h3>
+          <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
+            <h3 className="font-serif-jp text-lg font-bold">学習メニュー</h3>
+            <span className="text-[11px] text-[var(--dim)]">{stats.courseMeta.shortLabel} 対象</span>
+          </div>
           <div className="grid grid-cols-1 gap-2">
             <button
               type="button"
@@ -406,7 +527,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="w-full text-left px-4 py-2.5 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] rounded-[4px] flex items-center justify-between text-sm cursor-pointer"
             >
               <span>忘却曲線復習（期日到来）</span>
-              <span className="text-xs text-[var(--accent)] tabular-nums">{stats.dueReviewCount}問</span>
+              <span className="text-xs text-[var(--accent)] tabular-nums">{stats.courseDue}問</span>
             </button>
             <button
               type="button"
@@ -414,7 +535,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="w-full text-left px-4 py-2.5 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] rounded-[4px] flex items-center justify-between text-sm cursor-pointer"
             >
               <span>誤答・苦手問題の集中復習</span>
-              <span className="text-xs text-[var(--dim)] tabular-nums">{stats.wrongCount}問</span>
+              <span className="text-xs text-[var(--dim)] tabular-nums">{stats.courseWrong}問</span>
             </button>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -422,14 +543,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 onClick={() => onStartQuiz('unattempted', undefined, 30)}
                 className="px-3 py-2 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] rounded-[4px] text-xs sm:text-sm text-center cursor-pointer"
               >
-                未解答（{stats.unattemptedCount}）
+                未解答（{stats.courseUnattempted}）
               </button>
               <button
                 type="button"
                 onClick={() => onStartQuiz('mockTest')}
                 className="px-3 py-2 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] rounded-[4px] text-xs sm:text-sm text-center cursor-pointer"
               >
-                本番模試（45問）
+                本番模試（40問）
               </button>
             </div>
           </div>
@@ -438,8 +559,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       {/* 分野別習熟度テーブル */}
       <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5">
-        <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3 mb-3">
-          <h3 className="font-serif-jp text-lg font-bold">分野別 習熟状況</h3>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-3 mb-3">
+          <h3 className="font-serif-jp text-lg font-bold">
+            分野別 習熟状況（{stats.courseMeta.shortLabel}・対象 {stats.courseTotal.toLocaleString()}問）
+          </h3>
           <span className="text-xs text-[var(--dim)]">クリックで分野演習へ</span>
         </div>
         <div className="overflow-x-auto">
@@ -628,7 +751,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
         {combinedMocks.length === 0 ? (
           <p className="text-sm text-[var(--dim)] py-4 text-center">
-            まだ模試の記録はありません。「本番模試（45問）」を解くか、「+ 模試記録を追加」から登録できます。
+            まだ模試の記録はありません。「本番模試（40問）」を解くか、「+ 模試記録を追加」から登録できます。
           </p>
         ) : (
           <div className="divide-y divide-[var(--border)]">

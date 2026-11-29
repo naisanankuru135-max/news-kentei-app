@@ -1,5 +1,15 @@
 export type OptionKey = 'A' | 'B' | 'C' | 'D';
 
+export type QuizGrade = '3' | 'pre2' | '2' | '1';
+export type ExamTrackTag = 'civil_service' | 'teacher_exam';
+export type StudyCourseId =
+  | 'grade3'
+  | 'gradePre2'
+  | 'grade2'
+  | 'grade1'
+  | 'civil_service'
+  | 'teacher_exam';
+
 export interface QuizOption {
   key: OptionKey;
   text: string;
@@ -14,6 +24,8 @@ export interface QuizQuestion {
   options: QuizOption[];
   correctAnswers: OptionKey[];
   coveredFactIds?: string[];
+  grade?: QuizGrade;
+  examTags?: ExamTrackTag[];
   explanations: {
     overall: string;
     details: Record<OptionKey, string>;
@@ -194,6 +206,7 @@ export interface UserProgress {
   mockHistory?: MockHistoryRecord[];
   manualMocks?: ManualMockRecord[];
   deletedManualMockIds?: string[];
+  studyCourse?: StudyCourseId;
   examTarget?: ExamTarget;
   mockPassThreshold?: 70 | 80;
   shuffleOptions?: boolean;

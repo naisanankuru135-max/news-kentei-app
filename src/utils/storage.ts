@@ -9,8 +9,10 @@ import {
   QuizQuestion,
   ResumeSession,
   SpacedRepetitionItem,
+  StudyCourseId,
   UserProgress,
 } from '../types/app';
+import { DEFAULT_STUDY_COURSE, VALID_STUDY_COURSES } from './studyCourses';
 
 const STORAGE_KEY = 'quiz_master_progress_v1';
 const THEME_STORAGE_KEY = 'news_kentei_theme_v1';
@@ -30,6 +32,7 @@ const KNOWN_KEYS = new Set([
   'mockHistory',
   'manualMocks',
   'deletedManualMockIds',
+  'studyCourse',
   'examTarget',
   'mockPassThreshold',
   'shuffleOptions',
@@ -62,7 +65,7 @@ export function addDays(dateStr: string, days: number): string {
 
 export function getDefaultExamTarget(): ExamTarget {
   return {
-    title: 'ニュース時事能力検定',
+    title: 'ニュース時事能力検定 2級',
     date: '',
     venueNote: '',
   };
@@ -85,6 +88,7 @@ export function getDefaultProgress(): UserProgress {
     mockHistory: [],
     manualMocks: [],
     deletedManualMockIds: [],
+    studyCourse: DEFAULT_STUDY_COURSE,
     examTarget: getDefaultExamTarget(),
     mockPassThreshold: 70,
     shuffleOptions: true,
@@ -183,9 +187,16 @@ export function normalizeProgress(raw: unknown): UserProgress {
     deletedManualMockIds: Array.isArray(obj.deletedManualMockIds)
       ? (obj.deletedManualMockIds as string[])
       : [],
+    studyCourse:
+      typeof obj.studyCourse === 'string' && VALID_STUDY_COURSES.has(obj.studyCourse as StudyCourseId)
+        ? (obj.studyCourse as StudyCourseId)
+        : DEFAULT_STUDY_COURSE,
     examTarget: rawExam
       ? {
-          title: typeof rawExam.title === 'string' && rawExam.title.trim() ? rawExam.title : 'ニュース時事能力検定',
+          title:
+            typeof rawExam.title === 'string' && rawExam.title.trim()
+              ? rawExam.title
+              : getDefaultExamTarget().title,
           date: typeof rawExam.date === 'string' ? rawExam.date : '',
           venueNote: typeof rawExam.venueNote === 'string' ? rawExam.venueNote : '',
         }

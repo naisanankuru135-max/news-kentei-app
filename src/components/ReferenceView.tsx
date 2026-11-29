@@ -2,8 +2,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw, Search, Sparkles, StickyNote } from 'lucide-react';
 import { ALL_CATEGORIES, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
 import { AiConfig } from '../services/aiService';
-import { FactItem, QuizMode, QuizQuestion, SpacedRepetitionItem, UserProgress } from '../types/app';
+import {
+  ExamTrackTag,
+  FactItem,
+  QuizGrade,
+  QuizMode,
+  QuizQuestion,
+  SpacedRepetitionItem,
+  UserProgress,
+} from '../types/app';
 import { addDays, getTodayString } from '../utils/storage';
+import { EXAM_TAG_LABELS, GRADE_LABELS, GRADE_ORDER } from '../utils/studyCourses';
 import { ReferenceSubTab } from '../utils/urlState';
 import { AdSlot } from './AdSlot';
 import { AiWeaknessDiagnosisCard } from './AiWeaknessDiagnosisCard';
@@ -130,6 +139,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
   const [subTab, setSubTab] = useState<ReferenceSubTab>(initialSubTab);
   const [searchMode, setSearchMode] = useState<'facts' | 'quizzes'>(initialSearchMode);
   const [categoryFilter, setCategoryFilter] = useState<string>(initialCategoryFilter);
+  const [levelFilter, setLevelFilter] = useState<'all' | QuizGrade | ExamTrackTag>('all');
   const [stageFilter, setStageFilter] = useState<StageFilter>(
     VALID_STAGE_SET.has(initialStageFilter) ? (initialStageFilter as StageFilter) : 'all'
   );
@@ -256,6 +266,13 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
     return quizzes.filter((item) => {
       if (categoryFilter !== 'すべて' && item.category !== categoryFilter) return false;
       if (!matchesStageForQuiz(item.id, stageFilter)) return false;
+      if (levelFilter !== 'all') {
+        if (levelFilter === 'civil_service' || levelFilter === 'teacher_exam') {
+          if (!item.examTags?.includes(levelFilter)) return false;
+        } else if ((item.grade || '2') !== levelFilter) {
+          return false;
+        }
+      }
       if (!q) return true;
       return (
         item.question.toLowerCase().includes(q) ||
@@ -265,7 +282,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
         (progress.quizNotes?.[item.id]?.text || '').toLowerCase().includes(q)
       );
     });
-  }, [quizzes, categoryFilter, stageFilter, search, progress, bookmarkSet]);
+  }, [quizzes, categoryFilter, levelFilter, stageFilter, search, progress, bookmarkSet]);
 
   const bulkQuizIds = useMemo(() => {
     if (searchMode === 'quizzes') {
@@ -524,6 +541,39 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
               ))}
             </div>
 
+            {searchMode === 'quizzes' && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-[var(--dim)] mr-1">難易度・試験:</span>
+                {(
+                  [
+                    { id: 'all', label: 'すべて' },
+                    { id: '3', label: '3級' },
+                    { id: 'pre2', label: '準2級' },
+                    { id: '2', label: '2級' },
+                    { id: '1', label: '1級' },
+                    { id: 'civil_service', label: '公務員' },
+                    { id: 'teacher_exam', label: '教採' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setLevelFilter(opt.id);
+                      setLimit(50);
+                    }}
+                    className={`px-2.5 py-1 text-xs rounded-[4px] border cursor-pointer ${
+                      levelFilter === opt.id
+                        ? 'bg-[var(--info)] text-white border-[var(--info)] font-medium'
+                        : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)] text-xs">
               <span className="text-[var(--dim)] tabular-nums">
                 該当件数:{' '}
@@ -637,6 +687,19 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                         <span className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--text)]">
                           {q.category}
                         </span>
+                        {q.grade && (
+                          <span className="px-1.5 py-0.5 border border-[var(--info)]/40 bg-[var(--info-soft)]/40 text-[var(--info)] rounded-[3px] font-medium">
+                            {GRADE_LABELS[q.grade]}
+                          </span>
+                        )}
+                        {(q.examTags || []).map((tag) => (
+                          <span
+                            key={tag}
+                            className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[11px]"
+                          >
+                            {EXAM_TAG_LABELS[tag]}
+                          </span>
+                        ))}
                         <span className={`px-1.5 py-0.5 border rounded-[3px] ${toneClass(badge.tone)}`}>
                           {badge.label}
                         </span>
@@ -965,6 +1028,40 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                   })}
                 </div>
               )}
+            </div>
+          </section>
+
+          {/* 全問チャレンジ・級別進捗 */}
+          <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-3">
+              <h3 className="font-serif-jp text-lg font-bold">全問チャレンジ・級別進捗</h3>
+              <span className="text-xs font-medium tabular-nums text-[var(--ok)]">
+                全{quizzes.length || TOTAL_QUIZ_COUNT}問中{' '}
+                {quizzes.length > 0
+                  ? quizzes.filter((q) => Boolean(progress.history?.[q.id])).length
+                  : Object.keys(progress.history || {}).length}
+                問 解答済み
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+              {GRADE_ORDER.map((g) => {
+                const list = quizzes.filter((q) => (q.grade || '2') === g);
+                const solved = list.filter((q) => Boolean(progress.history?.[q.id])).length;
+                const pct = list.length > 0 ? Math.round((solved / list.length) * 100) : 0;
+                return (
+                  <div
+                    key={g}
+                    className="p-3 border border-[var(--border)] rounded-[4px] bg-[var(--bg)] space-y-1"
+                  >
+                    <div className="text-xs font-bold">{GRADE_LABELS[g]}問題</div>
+                    <div className="text-lg font-bold tabular-nums">
+                      {solved}
+                      <span className="text-xs font-normal text-[var(--dim)]"> / {list.length}</span>
+                    </div>
+                    <div className="text-[11px] text-[var(--dim)] tabular-nums">達成 {pct}%</div>
+                  </div>
+                );
+              })}
             </div>
           </section>
 

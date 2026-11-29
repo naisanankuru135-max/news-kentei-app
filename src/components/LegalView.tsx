@@ -234,7 +234,7 @@ export const LegalView: React.FC<LegalViewProps> = ({
         <article className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-6 space-y-5 text-sm leading-relaxed">
           <header className="border-b border-[var(--border)] pb-3">
             <h2 className="font-serif-jp text-xl font-bold">免責事項・利用規約</h2>
-            <p className="text-xs text-[var(--dim)] mt-1">ニュース検定 総合学習帳（非公式学習ツール）</p>
+            <p className="text-xs text-[var(--dim)] mt-1">時事能力をつけるクイズ・ニュース検定総合学習帳（非公式学習ツール）</p>
           </header>
 
           <section className="space-y-2">
@@ -267,9 +267,9 @@ export const LegalView: React.FC<LegalViewProps> = ({
           </header>
 
           <section className="space-y-2">
-            <h3 className="font-bold">ニュース検定 総合学習帳とは</h3>
+            <h3 className="font-bold">時事能力をつけるクイズ・ニュース検定総合学習帳とは</h3>
             <p className="text-[var(--dim)]">
-              政治・経済・国際・暮らし・社会環境の5分野にわたる演習問題（{TOTAL_QUIZ_COUNT.toLocaleString('ja-JP')}問）と公式論点インデックス（{TOTAL_FACT_COUNT.toLocaleString('ja-JP')}件）、忘却曲線に基づく5段階の復習スケジュール、45問の本番形式模試、日々の時事整理（日刊時事）を1つにまとめた Web 学習帳です。
+              政治・経済・国際・暮らし・社会環境の5分野にわたる演習問題（{TOTAL_QUIZ_COUNT.toLocaleString('ja-JP')}問／3〜1級・公務員試験・教員採用試験分類対応）と公式論点インデックス（{TOTAL_FACT_COUNT.toLocaleString('ja-JP')}件）、忘却曲線に基づく5段階の復習スケジュール、40問の本番形式模試、日々の時事整理（日刊時事）を1つにまとめた Web 学習帳です。
             </p>
           </section>
 

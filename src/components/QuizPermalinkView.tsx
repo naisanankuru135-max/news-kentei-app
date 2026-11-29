@@ -4,6 +4,7 @@ import { AiConfig } from '../services/aiService';
 import { FactItem, OptionKey, QuizNoteEntry, QuizQuestion } from '../types/app';
 import { shuffleWithSeed } from '../utils/prng';
 import { isAnswerFullyCorrect } from '../utils/storage';
+import { EXAM_TAG_LABELS, GRADE_LABELS } from '../utils/studyCourses';
 import { AdSlot } from './AdSlot';
 import { AiQuizTutorPanel } from './AiQuizTutorPanel';
 
@@ -120,6 +121,19 @@ export const QuizPermalinkView: React.FC<QuizPermalinkViewProps> = ({
           <span className="px-2 py-0.5 bg-[var(--surface-alt)] border border-[var(--border)] rounded-[3px] font-medium">
             {quiz.category}
           </span>
+          {quiz.grade && (
+            <span className="px-2 py-0.5 border border-[var(--info)]/40 bg-[var(--info-soft)]/50 text-[var(--info)] rounded-[3px] font-medium">
+              {GRADE_LABELS[quiz.grade]}
+            </span>
+          )}
+          {(quiz.examTags || []).map((tag) => (
+            <span
+              key={tag}
+              className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[11px] text-[var(--dim)]"
+            >
+              {EXAM_TAG_LABELS[tag]}
+            </span>
+          ))}
           <span className="text-[var(--dim)]">{quiz.sourceSection}</span>
         </div>
 

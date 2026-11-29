@@ -27,7 +27,7 @@ const VALID_REF_SUB = new Set<ReferenceSubTab>(['dictionary', 'review', 'analyti
 const VALID_REF_MODE = new Set<ReferenceSearchMode>(['facts', 'quizzes']);
 const VALID_FEEDBACK_TYPES = new Set<FeedbackType>(['content_error', 'bug', 'feature', 'inquiry']);
 
-export const BASE_SITE_TITLE = 'ニュース検定 総合学習帳';
+export const BASE_SITE_TITLE = '時事能力をつけるクイズ・ニュース検定総合学習帳';
 
 export function parseAppUrl(search: string): AppUrlState {
   const p = new URLSearchParams(search || '');

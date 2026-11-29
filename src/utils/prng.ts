@@ -103,9 +103,14 @@ export function getDailyThirtyQuizzes(
   return shuffleWithSeed(selectedList, seed + 99);
 }
 
-export function getMockTestQuizzes(allQuizzes: QuizQuestion[]): QuizQuestion[] {
+export const MOCK_TEST_QUESTION_COUNT = 40;
+
+export function getMockTestQuizzes(
+  allQuizzes: QuizQuestion[],
+  count = MOCK_TEST_QUESTION_COUNT
+): QuizQuestion[] {
   const categories = Array.from(new Set(allQuizzes.map((q) => q.category)));
-  const perCategory = Math.floor(45 / Math.max(1, categories.length));
+  const perCategory = Math.floor(count / Math.max(1, categories.length));
   const selected: QuizQuestion[] = [];
   const used = new Set<string>();
 
@@ -120,12 +125,12 @@ export function getMockTestQuizzes(allQuizzes: QuizQuestion[]): QuizQuestion[] {
     }
   }
 
-  if (selected.length < 45) {
+  if (selected.length < count) {
     const rest = shuffleWithSeed(
       allQuizzes.filter((q) => !used.has(q.id)),
       Date.now() + 999
     );
-    selected.push(...rest.slice(0, 45 - selected.length));
+    selected.push(...rest.slice(0, count - selected.length));
   }
 
   return shuffleWithSeed(selected, Date.now());

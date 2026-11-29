@@ -31,6 +31,7 @@ import {
   SyncStatusInfo,
   UserProgress,
 } from '../types/app';
+import { DEFAULT_STUDY_COURSE } from '../utils/studyCourses';
 import { normalizeProgress } from '../utils/storage';
 
 const CONFIG_STORAGE_KEY = 'quiz_firebase_config_v1';
@@ -298,6 +299,7 @@ export function mergeUserProgress(
     mockHistory: mergedMockHistory,
     manualMocks: mergedManualMocks,
     deletedManualMockIds: Array.from(deletedManualIds),
+    studyCourse: local.studyCourse || cloud.studyCourse || DEFAULT_STUDY_COURSE,
     examTarget: local.examTarget?.date ? local.examTarget : cloud.examTarget || local.examTarget,
     mockPassThreshold: local.mockPassThreshold || cloud.mockPassThreshold || 70,
     shuffleOptions: local.shuffleOptions ?? cloud.shuffleOptions ?? true,

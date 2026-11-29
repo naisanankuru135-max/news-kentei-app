@@ -20,10 +20,17 @@ import {
   QuizMode,
   QuizQuestion,
   ResumeSession,
+  StudyCourseId,
   SyncStatusInfo,
   UserProgress,
 } from './types/app';
 import { getDailyThirtyQuizzes, getMockTestQuizzes, shuffleWithSeed } from './utils/prng';
+import {
+  BUILTIN_EXAM_TITLES,
+  DEFAULT_STUDY_COURSE,
+  filterQuizzesByCourse,
+  getCourseMeta,
+} from './utils/studyCourses';
 import {
   cleanOrphanProgress,
   clearActiveSession,
@@ -376,7 +383,9 @@ export const App: React.FC = () => {
   };
 
   const startQuizMode = async (mode: QuizMode, category?: string, maxCount?: number) => {
-    const pool = await ensureQuizzesLoaded(category);
+    const allPool = await ensureQuizzesLoaded(category);
+    const activeCourse = progressRef.current.studyCourse || DEFAULT_STUDY_COURSE;
+    const pool = mode === 'bookmark' ? allPool : filterQuizzesByCourse(allPool, activeCourse);
     const today = getTodayString();
     let list: QuizQuestion[] = [];
 
@@ -544,6 +553,33 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleChangeStudyCourse = useCallback(
+    (course: StudyCourseId) => {
+      const meta = getCourseMeta(course);
+      setProgress((prev) => {
+        const curTarget = prev.examTarget || {
+          title: meta.examTargetTitle,
+          date: '',
+          venueNote: '',
+        };
+        const shouldAutoUpdateTitle =
+          !curTarget.title.trim() || BUILTIN_EXAM_TITLES.has(curTarget.title.trim());
+        const next: UserProgress = {
+          ...prev,
+          studyCourse: course,
+          examTarget: shouldAutoUpdateTitle
+            ? { ...curTarget, title: meta.examTargetTitle }
+            : curTarget,
+        };
+        progressRef.current = next;
+        saveProgress(next);
+        syncAfterUpdate(next, user);
+        return next;
+      });
+    },
+    [user, syncAfterUpdate]
+  );
+
   const handleSaveQuizNote = (quizId: string, text: string) => {
     setProgress((prev) => {
       const next = saveQuizNote(quizId, text, prev);
@@ -617,10 +653,10 @@ export const App: React.FC = () => {
               }}
               className="font-serif-jp text-lg sm:text-xl font-bold tracking-tight text-left cursor-pointer"
             >
-              ニュース検定 総合学習帳
+              時事能力をつけるクイズ・ニュース検定総合学習帳
             </button>
             <span className="hidden sm:inline text-xs text-[var(--dim)]">
-              演習・論点辞書・模試記録
+              ニュース検定（3〜1級）・公務員・教員採用 時事対策
             </span>
           </div>
           <div className="no-print flex items-center gap-3">
@@ -721,6 +757,7 @@ export const App: React.FC = () => {
             {tab === 'overview' && (
               <OverviewView
                 progress={progress}
+                quizzes={quizzes}
                 dailyNewsIndex={dailyNewsIndex}
                 onStartQuiz={(m, c, max) => void startQuizMode(m, c, max)}
                 onStartQuickTrial={() => void handleStartQuickTrial()}
@@ -737,6 +774,7 @@ export const App: React.FC = () => {
                 onUpsertManualMock={handleUpsertManualMock}
                 onDeleteManualMock={handleDeleteManualMock}
                 onUpdateExamTarget={handleUpdateExamTarget}
+                onChangeStudyCourse={handleChangeStudyCourse}
               />
             )}
 
@@ -750,6 +788,7 @@ export const App: React.FC = () => {
                 session={progress.activeSession}
                 paused={quizPaused}
                 onStartMode={(m, c, max) => void startQuizMode(m, c, max)}
+                onChangeStudyCourse={handleChangeStudyCourse}
                 onResumePaused={() => setQuizPaused(false)}
                 onPauseSession={() => setQuizPaused(true)}
                 onDiscardSession={handleDiscardSession}
@@ -869,6 +908,7 @@ export const App: React.FC = () => {
                 onForceSync={handleForceSync}
                 onResetProgress={handleResetProgress}
                 onChangeAiConfig={handleChangeAiConfig}
+                onChangeStudyCourse={handleChangeStudyCourse}
               />
             )}
           </>
@@ -878,7 +918,7 @@ export const App: React.FC = () => {
       {/* フッター */}
       <footer className="no-print border-t border-[var(--border)] bg-[var(--surface)] mt-8">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--dim)]">
-          <span>ニュース検定 総合学習帳（個人制作・非公式学習ツール）</span>
+          <span>時事能力をつけるクイズ・ニュース検定総合学習帳（個人制作・非公式学習ツール）</span>
           <div className="flex flex-wrap gap-4">
             <button
               type="button"

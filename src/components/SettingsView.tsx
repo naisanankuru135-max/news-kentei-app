@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { User } from 'firebase/auth';
-import { SyncStatusInfo, UserProgress } from '../types/app';
+import { StudyCourseId, SyncStatusInfo, UserProgress } from '../types/app';
 import {
   loginWithEmail,
   loginWithGoogle,
@@ -10,6 +10,7 @@ import {
 } from '../services/firebaseSync';
 import { AiConfig } from '../services/aiService';
 import { normalizeProgress } from '../utils/storage';
+import { DEFAULT_STUDY_COURSE, STUDY_COURSES } from '../utils/studyCourses';
 import { AiSettingsSection } from './AiSettingsSection';
 
 interface SettingsViewProps {
@@ -19,6 +20,7 @@ interface SettingsViewProps {
   theme: 'light' | 'dark';
   aiConfig: AiConfig;
   onChangeAiConfig: (next: AiConfig) => void;
+  onChangeStudyCourse: (course: StudyCourseId) => void;
   onToggleTheme: () => void;
   onUpdateProgress: (next: UserProgress) => void;
   onForceSync: () => Promise<void>;
@@ -41,6 +43,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   theme,
   aiConfig,
   onChangeAiConfig,
+  onChangeStudyCourse,
   onToggleTheme,
   onUpdateProgress,
   onForceSync,
@@ -250,6 +253,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h2 className="font-serif-jp text-lg font-bold border-b border-[var(--border)] pb-3">
           学習・表示設定
         </h2>
+        <div className="space-y-2">
+          <div>
+            <div className="text-sm font-medium">目標コース（難易度・試験別）</div>
+            <div className="text-xs text-[var(--dim)]">
+              選択した級（3級→1級）または公務員・教員採用試験に合わせて出題範囲MAXが切り替わります
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-xs">
+            {STUDY_COURSES.map((c) => {
+              const active = (progress.studyCourse || DEFAULT_STUDY_COURSE) === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onChangeStudyCourse(c.id)}
+                  className={`px-3 py-1.5 border rounded-[4px] cursor-pointer tabular-nums ${
+                    active
+                      ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                      : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {c.shortLabel}（MAX {c.fallbackTotal}問）
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium">選択肢のシャッフル出題</div>

@@ -8,11 +8,20 @@ import {
   QuizMode,
   QuizQuestion,
   ResumeSession,
+  StudyCourseId,
   UserProgress,
 } from '../types/app';
 import { AiConfig } from '../services/aiService';
 import { shuffleWithSeed } from '../utils/prng';
 import { isAnswerFullyCorrect } from '../utils/storage';
+import {
+  DEFAULT_STUDY_COURSE,
+  EXAM_TAG_LABELS,
+  GRADE_LABELS,
+  STUDY_COURSES,
+  computeCourseAndGlobalStats,
+  filterQuizzesByCourse,
+} from '../utils/studyCourses';
 import { AdSlot } from './AdSlot';
 import { AiQuizTutorPanel } from './AiQuizTutorPanel';
 
@@ -26,6 +35,7 @@ interface QuizViewProps {
   paused: boolean;
   aiConfig: AiConfig;
   onStartMode: (mode: QuizMode, category?: string, maxCount?: number) => void;
+  onChangeStudyCourse: (course: StudyCourseId) => void;
   onResumePaused: () => void;
   onPauseSession: () => void;
   onDiscardSession: () => void;
@@ -48,7 +58,7 @@ interface QuizViewProps {
 const MODE_LABELS: Record<QuizMode, string> = {
   daily30: '今日の演習',
   unattempted: '未解答ランダム',
-  mockTest: '本番模試（45問・50分）',
+  mockTest: '本番模試（40問・50分）',
   reviewWeak: '苦手問題復習',
   category: '分野別演習',
   spacedRepetition: '忘却曲線復習',
@@ -85,6 +95,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
   paused,
   aiConfig,
   onStartMode,
+  onChangeStudyCourse,
   onResumePaused,
   onPauseSession,
   onDiscardSession,
@@ -441,9 +452,17 @@ export const QuizView: React.FC<QuizViewProps> = ({
 
   // セッション未開始、または一時中断中（メニュー表示）
   if (!session || paused || !currentQuiz) {
+    const activeCourse = progress.studyCourse || DEFAULT_STUDY_COURSE;
+    const courseQuizzes = filterQuizzesByCourse(quizzes, activeCourse);
+    const courseStats = computeCourseAndGlobalStats(
+      quizzes,
+      progress,
+      activeCourse,
+      new Date().toISOString().slice(0, 10)
+    );
     const bookmarkCount = (progress.bookmarks || []).length;
-    const wrongCount = Object.values(progress.history || {}).filter((h) => !h.isFullyCorrect).length;
-    const unattemptedCount = Math.max(0, TOTAL_QUIZ_COUNT - Object.keys(progress.history || {}).length);
+    const wrongCount = courseStats.courseWrong;
+    const unattemptedCount = courseStats.courseUnattempted;
 
     return (
       <div className="space-y-6">
@@ -504,6 +523,42 @@ export const QuizView: React.FC<QuizViewProps> = ({
         )}
 
         <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-4">
+          {/* コース切替＋全問進捗モチベ表示 */}
+          <div className="p-3 border border-[var(--border)] bg-[var(--bg)] rounded-[4px] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[var(--dim)]">
+                対象コース:{' '}
+                <strong className="text-[var(--text)]">
+                  {courseStats.courseMeta.label}（MAX {courseStats.courseTotal.toLocaleString()}問）
+                </strong>
+              </span>
+              <span className="tabular-nums font-medium text-[var(--ok)]">
+                全{courseStats.allTotal.toLocaleString()}問中 {courseStats.allSolved.toLocaleString()}問 解答済（{courseStats.allCoveragePct}%）
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              {STUDY_COURSES.map((c) => {
+                const active = activeCourse === c.id;
+                const count =
+                  quizzes.length > 0 ? filterQuizzesByCourse(quizzes, c.id).length : c.fallbackTotal;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onChangeStudyCourse(c.id)}
+                    className={`px-2.5 py-1 border rounded-[4px] cursor-pointer tabular-nums ${
+                      active
+                        ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--dim)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {c.shortLabel}（{count}）
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
             <h2 className="font-serif-jp text-xl font-bold">演習モードを選択</h2>
             <div className="flex items-center gap-1.5 text-xs">
@@ -583,16 +638,23 @@ export const QuizView: React.FC<QuizViewProps> = ({
               className="text-left p-4 border border-[var(--border)] bg-[var(--bg)] rounded-[4px] hover:border-[var(--border-strong)] cursor-pointer"
             >
               <div className="font-bold text-sm">本番形式 模擬試験</div>
-              <div className="text-xs text-[var(--dim)] mt-1">全分野から45問・制限時間50分で実力測定</div>
+              <div className="text-xs text-[var(--dim)] mt-1">
+                {courseStats.courseMeta.shortLabel}範囲から40問・制限時間50分で実力測定
+              </div>
             </button>
           </div>
         </div>
 
         <div className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-3">
-          <h3 className="font-serif-jp text-base font-bold">分野別に出題（全{TOTAL_QUIZ_COUNT}問）</h3>
+          <h3 className="font-serif-jp text-base font-bold">
+            分野別に出題（{courseStats.courseMeta.shortLabel}対象・{courseStats.courseTotal || TOTAL_QUIZ_COUNT}問）
+          </h3>
           <div className="flex flex-wrap gap-2">
             {ALL_CATEGORIES.map((cat) => {
-              const count = quizzes.filter((q) => q.category === cat).length;
+              const count =
+                quizzes.length > 0
+                  ? courseQuizzes.filter((q) => q.category === cat).length
+                  : courseStats.courseMeta.fallbackCategoryCounts[cat] || 0;
               return (
                 <button
                   key={cat}
@@ -684,6 +746,19 @@ export const QuizView: React.FC<QuizViewProps> = ({
             <span className="px-2 py-0.5 bg-[var(--surface-alt)] border border-[var(--border)] rounded-[3px] font-medium">
               {currentQuiz.category}
             </span>
+            {currentQuiz.grade && (
+              <span className="px-2 py-0.5 border border-[var(--info)]/40 bg-[var(--info-soft)]/50 text-[var(--info)] rounded-[3px] font-medium">
+                {GRADE_LABELS[currentQuiz.grade]}
+              </span>
+            )}
+            {(currentQuiz.examTags || []).map((tag) => (
+              <span
+                key={tag}
+                className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[11px] text-[var(--dim)]"
+              >
+                {EXAM_TAG_LABELS[tag]}
+              </span>
+            ))}
             <span className="text-[var(--dim)]">{currentQuiz.sourceSection}</span>
           </div>
           <div className="no-print flex items-center gap-1.5">
