@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, ShieldAlert, Sparkles, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Eye, EyeOff, RefreshCw, ShieldAlert, Sparkles, Trash2 } from 'lucide-react';
 import {
   AiConfig,
   AiMode,
+  GEMINI_MODEL_PRESETS,
+  OPENAI_COMPAT_PROVIDER_PRESETS,
+  RemoteModelOption,
   clearAiKeys,
+  fetchAvailableModels,
   testAiConnection,
 } from '../services/aiService';
 
@@ -16,12 +20,12 @@ const MODE_OPTIONS: Array<{ id: AiMode; label: string; desc: string }> = [
   {
     id: 'external',
     label: 'API不要（Ecosia / DeepSeek）',
-    desc: '初期設定のまま1クリックで Ecosia AI または DeepSeek を開いて質問・添削できます（完全無料）。',
+    desc: '初期設定のまま1クリックで Ecosia AI または DeepSeek を開いて質問・問題生成できます（完全無料）。',
   },
   {
     id: 'gemini',
     label: 'Google Gemini API（BYOK）',
-    desc: 'ご自身の Gemini API キーをブラウザに直接設定して、アプリ内で解説・添削・問題生成を実行します。',
+    desc: 'ご自身の Gemini API キーをブラウザに直接設定して、アプリ内で解説・問題生成・弱点診断を実行します。',
   },
   {
     id: 'openai_compatible',
@@ -34,6 +38,16 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, 
   const [showKey, setShowKey] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [remoteModels, setRemoteModels] = useState<RemoteModelOption[]>([]);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+
+  const activeOpenAiProvider = useMemo(() => {
+    const normalizedBase = aiConfig.openaiBaseUrl.trim().replace(/\/+$/, '').toLowerCase();
+    return (
+      OPENAI_COMPAT_PROVIDER_PRESETS.find((p) => p.baseUrl.toLowerCase() === normalizedBase) || null
+    );
+  }, [aiConfig.openaiBaseUrl]);
 
   const handleTest = async () => {
     setTesting(true);
@@ -43,9 +57,28 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, 
     setTesting(false);
   };
 
+  const handleFetchModels = async () => {
+    setFetchingModels(true);
+    setModelsError(null);
+    try {
+      const list = await fetchAvailableModels(aiConfig);
+      setRemoteModels(list);
+      if (list.length === 0) {
+        setModelsError('利用可能なチャット用モデルが見つかりませんでした。');
+      }
+    } catch (err) {
+      setRemoteModels([]);
+      setModelsError(err instanceof Error ? err.message : 'モデル一覧の取得に失敗しました。');
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
   const handleClearKeys = () => {
     const next = clearAiKeys(aiConfig);
     onChange(next);
+    setRemoteModels([]);
+    setModelsError(null);
     setTestResult({ ok: true, message: '保存されていた APIキーを端末から削除しました。' });
   };
 
@@ -91,6 +124,8 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, 
                     checked={active}
                     onChange={() => {
                       setTestResult(null);
+                      setRemoteModels([]);
+                      setModelsError(null);
                       onChange({ ...aiConfig, mode: opt.id });
                     }}
                   />
@@ -158,25 +193,65 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, 
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">モデル名</label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium">モデル名（自由入力または選択）</label>
+                <button
+                  type="button"
+                  disabled={!aiConfig.geminiApiKey.trim() || fetchingModels}
+                  onClick={() => void handleFetchModels()}
+                  className="inline-flex items-center gap-1 text-[11px] text-[var(--info)] hover:underline disabled:opacity-40 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${fetchingModels ? 'animate-spin' : ''}`} />
+                  {fetchingModels ? '取得中...' : 'APIから最新モデル一覧を取得'}
+                </button>
+              </div>
               <input
                 type="text"
                 value={aiConfig.geminiModel}
                 onChange={(e) => onChange({ ...aiConfig, geminiModel: e.target.value })}
-                placeholder="gemini-2.5-flash"
+                placeholder="gemini-flash-latest"
                 className="w-full px-3 py-2 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--bg)]"
               />
-              <div className="flex flex-wrap gap-1 mt-1 text-[11px]">
-                {['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => onChange({ ...aiConfig, geminiModel: m })}
-                    className="px-1.5 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
+              {remoteModels.length > 0 && (
+                <div className="mt-1.5">
+                  <select
+                    aria-label="取得済みGeminiモデル一覧"
+                    value={remoteModels.some((m) => m.id === aiConfig.geminiModel) ? aiConfig.geminiModel : ''}
+                    onChange={(e) => {
+                      if (e.target.value) onChange({ ...aiConfig, geminiModel: e.target.value });
+                    }}
+                    className="w-full px-2.5 py-1.5 text-xs border border-[var(--info)]/60 rounded-[4px] bg-[var(--bg)]"
                   >
-                    {m}
-                  </button>
-                ))}
+                    <option value="">取得済み一覧から選択（{remoteModels.length}件）...</option>
+                    {remoteModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {modelsError && (
+                <div className="mt-1 text-[11px] text-[var(--accent)]">{modelsError}</div>
+              )}
+              <div className="flex flex-wrap gap-1 mt-1.5 text-[11px]">
+                {GEMINI_MODEL_PRESETS.map((m) => {
+                  const selected = aiConfig.geminiModel.trim() === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onChange({ ...aiConfig, geminiModel: m.id })}
+                      className={`px-1.5 py-0.5 border rounded-[3px] cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                          : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -191,50 +266,40 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, 
             <input
               type="url"
               value={aiConfig.openaiBaseUrl}
-              onChange={(e) => onChange({ ...aiConfig, openaiBaseUrl: e.target.value })}
+              onChange={(e) => {
+                setRemoteModels([]);
+                setModelsError(null);
+                onChange({ ...aiConfig, openaiBaseUrl: e.target.value });
+              }}
               placeholder="https://api.deepseek.com/v1"
               className="w-full px-3 py-2 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--bg)]"
             />
-            <div className="flex flex-wrap gap-1.5 mt-1 text-[11px]">
-              <button
-                type="button"
-                onClick={() =>
-                  onChange({
-                    ...aiConfig,
-                    openaiBaseUrl: 'https://api.deepseek.com/v1',
-                    openaiModel: 'deepseek-chat',
-                  })
-                }
-                className="px-2 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
-              >
-                DeepSeek (deepseek-chat)
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onChange({
-                    ...aiConfig,
-                    openaiBaseUrl: 'https://api.openai.com/v1',
-                    openaiModel: 'gpt-4o-mini',
-                  })
-                }
-                className="px-2 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
-              >
-                OpenAI (gpt-4o-mini)
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onChange({
-                    ...aiConfig,
-                    openaiBaseUrl: 'https://openrouter.ai/api/v1',
-                    openaiModel: 'deepseek/deepseek-chat',
-                  })
-                }
-                className="px-2 py-0.5 border border-[var(--border)] rounded-[3px] text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
-              >
-                OpenRouter
-              </button>
+            <div className="flex flex-wrap gap-1.5 mt-1.5 text-[11px]">
+              {OPENAI_COMPAT_PROVIDER_PRESETS.map((p) => {
+                const isActiveProvider = activeOpenAiProvider?.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setRemoteModels([]);
+                      setModelsError(null);
+                      onChange({
+                        ...aiConfig,
+                        openaiBaseUrl: p.baseUrl,
+                        openaiModel: p.defaultModel,
+                      });
+                    }}
+                    className={`px-2 py-0.5 border rounded-[3px] cursor-pointer ${
+                      isActiveProvider
+                        ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                        : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {p.label}（既定: {p.defaultModel}）
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -261,7 +326,22 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, 
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">モデル名</label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium">モデル名（自由入力または選択）</label>
+                <button
+                  type="button"
+                  disabled={
+                    !aiConfig.openaiApiKey.trim() ||
+                    !aiConfig.openaiBaseUrl.trim() ||
+                    fetchingModels
+                  }
+                  onClick={() => void handleFetchModels()}
+                  className="inline-flex items-center gap-1 text-[11px] text-[var(--info)] hover:underline disabled:opacity-40 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${fetchingModels ? 'animate-spin' : ''}`} />
+                  {fetchingModels ? '取得中...' : 'APIから最新モデル一覧を取得'}
+                </button>
+              </div>
               <input
                 type="text"
                 value={aiConfig.openaiModel}
@@ -269,6 +349,50 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, 
                 placeholder="deepseek-chat"
                 className="w-full px-3 py-2 text-xs border border-[var(--border)] rounded-[4px] bg-[var(--bg)]"
               />
+              {remoteModels.length > 0 && (
+                <div className="mt-1.5">
+                  <select
+                    aria-label="取得済みOpenAI互換モデル一覧"
+                    value={remoteModels.some((m) => m.id === aiConfig.openaiModel) ? aiConfig.openaiModel : ''}
+                    onChange={(e) => {
+                      if (e.target.value) onChange({ ...aiConfig, openaiModel: e.target.value });
+                    }}
+                    className="w-full px-2.5 py-1.5 text-xs border border-[var(--info)]/60 rounded-[4px] bg-[var(--bg)]"
+                  >
+                    <option value="">取得済み一覧から選択（{remoteModels.length}件）...</option>
+                    {remoteModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {modelsError && (
+                <div className="mt-1 text-[11px] text-[var(--accent)]">{modelsError}</div>
+              )}
+              <div className="flex flex-wrap gap-1 mt-1.5 text-[11px]">
+                {(
+                  activeOpenAiProvider?.models ||
+                  OPENAI_COMPAT_PROVIDER_PRESETS.flatMap((p) => p.models)
+                ).map((m) => {
+                  const selected = aiConfig.openaiModel.trim() === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => onChange({ ...aiConfig, openaiModel: m })}
+                      className={`px-1.5 py-0.5 border rounded-[3px] cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                          : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

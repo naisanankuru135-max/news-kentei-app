@@ -186,7 +186,7 @@ export function buildDocumentTitle(
       dictionary: '論点・問題検索',
       review: '忘却曲線・復習管理',
       analytics: '分野分析・学習履歴',
-      ai: 'AI論述・弱点診断',
+      ai: 'AI弱点診断',
     };
     return `${subMap[state.refSub]} | 論点・分析 | ${BASE_SITE_TITLE}`;
   }

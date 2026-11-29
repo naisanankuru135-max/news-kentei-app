@@ -1,13 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, PenLine, RotateCcw, Search, Sparkles, StickyNote } from 'lucide-react';
+import { ChevronDown, ChevronRight, RotateCcw, Search, Sparkles, StickyNote } from 'lucide-react';
 import { ALL_CATEGORIES, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
 import { AiConfig } from '../services/aiService';
 import { FactItem, QuizMode, QuizQuestion, SpacedRepetitionItem, UserProgress } from '../types/app';
-import { EssayTask, buildEssayTaskFromFact } from '../utils/aiPrompts';
 import { addDays, getTodayString } from '../utils/storage';
 import { ReferenceSubTab } from '../utils/urlState';
 import { AdSlot } from './AdSlot';
-import { AiEssayWorkbench } from './AiEssayWorkbench';
 import { AiWeaknessDiagnosisCard } from './AiWeaknessDiagnosisCard';
 
 type StageFilter =
@@ -130,7 +128,6 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
 }) => {
   const today = getTodayString();
   const [subTab, setSubTab] = useState<ReferenceSubTab>(initialSubTab);
-  const [selectedEssayTask, setSelectedEssayTask] = useState<EssayTask | null>(null);
   const [searchMode, setSearchMode] = useState<'facts' | 'quizzes'>(initialSearchMode);
   const [categoryFilter, setCategoryFilter] = useState<string>(initialCategoryFilter);
   const [stageFilter, setStageFilter] = useState<StageFilter>(
@@ -413,7 +410,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            AI論述・弱点診断
+            AI弱点診断
           </button>
         </div>
       </div>
@@ -600,18 +597,6 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                         )}
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedEssayTask(buildEssayTaskFromFact(fact));
-                            setSubTab('ai');
-                            onUrlFilterChange?.({ refSub: 'ai' });
-                          }}
-                          className="inline-flex items-center gap-1 text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
-                        >
-                          <PenLine className="w-3 h-3" />
-                          記述練習 →
-                        </button>
                         {related.length > 0 && (
                           <button
                             type="button"
@@ -1014,7 +999,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
             <div className="space-y-0.5">
               <div className="text-sm font-bold flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-[var(--info)]" />
-                AI 弱点カルテ診断＆1級記述トレーニング
+                AI 弱点カルテ診断
               </div>
               <p className="text-xs text-[var(--dim)]">
                 分野別正答率・誤答履歴（匿名統計のみ）をもとに、AIが優先復習プランを提案します。
@@ -1064,12 +1049,6 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
 
       {subTab === 'ai' && (
         <div className="space-y-6">
-          <AiEssayWorkbench
-            facts={facts}
-            initialTask={selectedEssayTask}
-            aiConfig={aiConfig}
-            onOpenAiSettings={onOpenAiSettings}
-          />
           <AiWeaknessDiagnosisCard
             progress={progress}
             quizzes={quizzes}

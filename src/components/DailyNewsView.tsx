@@ -7,7 +7,6 @@ import {
   Copy,
   Flag,
   Maximize2,
-  PenLine,
   Printer,
   RotateCcw,
   Search,
@@ -31,13 +30,10 @@ import {
 import {
   ExtraQuestionDifficulty,
   GeneratedChoiceQuestion,
-  GeneratedEssayQuestion,
   buildDailyNewsExtraQuestionsPrompt,
-  buildEssayTaskFromNews,
 } from '../utils/aiPrompts';
 import { findRelatedQuizzesForIssue } from '../utils/newsMatcher';
 import { AdSlot } from './AdSlot';
-import { AiEssayWorkbench } from './AiEssayWorkbench';
 import { AiExternalBar } from './AiExternalBar';
 
 interface DailyNewsViewProps {
@@ -113,14 +109,11 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
 
-  // 日刊時事AI拡張（記述挑戦＆予想問題おかわり生成）
-  const [showFeatureEssay, setShowFeatureEssay] = useState<boolean>(false);
+  // 日刊時事AI拡張（予想問題おかわり生成）
   const [extraDifficulty, setExtraDifficulty] = useState<ExtraQuestionDifficulty>('grade2');
   const [extraLoading, setExtraLoading] = useState<boolean>(false);
   const [extraError, setExtraError] = useState<string | null>(null);
-  const [extraQuestions, setExtraQuestions] = useState<
-    Array<GeneratedChoiceQuestion | GeneratedEssayQuestion>
-  >([]);
+  const [extraQuestions, setExtraQuestions] = useState<GeneratedChoiceQuestion[]>([]);
   const [extraRawFallback, setExtraRawFallback] = useState<string | null>(null);
   const [extraSelections, setExtraSelections] = useState<Record<number, string>>({});
   const [extraRevealed, setExtraRevealed] = useState<Record<number, boolean>>({});
@@ -130,7 +123,6 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
     setQSelections({});
     setQRevealed({});
     setLightboxIndex(null);
-    setShowFeatureEssay(false);
     setExtraQuestions([]);
     setExtraRawFallback(null);
     setExtraError(null);
@@ -221,11 +213,6 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
     return buildDailyNewsExtraQuestionsPrompt(issue, extraDifficulty, 2);
   }, [issue, extraDifficulty]);
 
-  const featureEssayTask = useMemo(() => {
-    if (!issue) return null;
-    return buildEssayTaskFromNews(issue);
-  }, [issue]);
-
   const handleGenerateExtraQuestions = async () => {
     if (!issue || !extraPrompt) return;
     setExtraError(null);
@@ -245,18 +232,10 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
       });
       const parsed = extractJsonFromAiText<Array<Record<string, unknown>>>(reply);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const normalized: Array<GeneratedChoiceQuestion | GeneratedEssayQuestion> = [];
+        const normalized: GeneratedChoiceQuestion[] = [];
         parsed.forEach((raw, idx) => {
           const num = Number(raw.number) || idx + 1;
-          if (extraDifficulty === 'essay' || raw.kind === 'essay') {
-            normalized.push({
-              kind: 'essay',
-              number: num,
-              question: String(raw.question || ''),
-              modelAnswer: String(raw.modelAnswer || ''),
-              explanation: String(raw.explanation || ''),
-            });
-          } else if (Array.isArray(raw.options) && raw.options.length === 4) {
+          if (Array.isArray(raw.options) && raw.options.length === 4) {
             normalized.push({
               kind: 'choice',
               number: num,
@@ -738,30 +717,6 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                   </div>
                 ))}
               </div>
-
-              {featureEssayTask && (
-                <div className="no-print pt-4 border-t border-[var(--border)] space-y-4">
-                  <button
-                    type="button"
-                    onClick={() => setShowFeatureEssay((v) => !v)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[var(--border-strong)] rounded-[4px] bg-[var(--bg)] hover:border-[var(--info)] text-[var(--text)] cursor-pointer"
-                  >
-                    <PenLine className="w-3.5 h-3.5 text-[var(--info)]" />
-                    {showFeatureEssay
-                      ? '1級記述・論述トレーニングを閉じる'
-                      : 'この重要事項で1級記述・論述に挑戦（AI添削対応）'}
-                  </button>
-                  {showFeatureEssay && (
-                    <AiEssayWorkbench
-                      facts={[]}
-                      initialTask={featureEssayTask}
-                      aiConfig={aiConfig}
-                      onOpenAiSettings={onOpenAiSettings}
-                      title="本日の特集テーマ・1級記述トレーニング"
-                    />
-                  )}
-                </div>
-              )}
             </section>
           )}
 
@@ -894,7 +849,6 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                       [
                         { id: 'grade2', label: '2級レベル（4択）' },
                         { id: 'grade1', label: '1級レベル（高難度）' },
-                        { id: 'essay', label: '記述・論述式' },
                       ] as const
                     ).map((lv) => (
                       <button
@@ -943,115 +897,84 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
 
                   {extraQuestions.length > 0 && (
                     <div className="space-y-4">
-                      {extraQuestions.map((eq) =>
-                        eq.kind === 'essay' ? (
-                          <div
-                            key={`ex-e-${eq.number}`}
-                            className="p-4 border border-[var(--border-strong)] bg-[var(--bg)] rounded-[4px] space-y-2.5"
-                          >
-                            <div className="text-sm font-medium leading-relaxed">
-                              <span className="font-bold text-[var(--info)] mr-2">
-                                追加 問{eq.number}（記述）.
-                              </span>
-                              {eq.question}
-                            </div>
-                            <details className="text-xs leading-relaxed">
-                              <summary className="text-[var(--info)] cursor-pointer font-medium">
-                                模範解答・解説を見る
-                              </summary>
-                              <div className="mt-2 p-3 border border-[var(--border)] bg-[var(--surface)] rounded-[4px] space-y-2">
-                                <div>
-                                  <div className="font-bold text-[var(--dim)] mb-0.5">模範解答例</div>
-                                  <p className="text-sm">{eq.modelAnswer}</p>
-                                </div>
-                                {eq.explanation && (
-                                  <div>
-                                    <div className="font-bold text-[var(--dim)] mb-0.5">採点の着眼点</div>
-                                    <p className="text-[var(--dim)]">{eq.explanation}</p>
-                                  </div>
-                                )}
-                              </div>
-                            </details>
+                      {extraQuestions.map((eq) => (
+                        <div
+                          key={`ex-c-${eq.number}`}
+                          className="p-4 border border-[var(--border-strong)] bg-[var(--bg)] rounded-[4px] space-y-3"
+                        >
+                          <div className="text-sm font-medium leading-relaxed">
+                            <span className="font-bold text-[var(--info)] mr-2">
+                              追加 問{eq.number}.
+                            </span>
+                            {eq.question}
                           </div>
-                        ) : (
-                          <div
-                            key={`ex-c-${eq.number}`}
-                            className="p-4 border border-[var(--border-strong)] bg-[var(--bg)] rounded-[4px] space-y-3"
-                          >
-                            <div className="text-sm font-medium leading-relaxed">
-                              <span className="font-bold text-[var(--info)] mr-2">
-                                追加 問{eq.number}.
-                              </span>
-                              {eq.question}
-                            </div>
-                            <div className="space-y-2">
-                              {eq.options.map((opt) => {
-                                const picked = extraSelections[eq.number] === opt.key;
-                                const revealed = Boolean(extraRevealed[eq.number]);
-                                const isAns = opt.key === eq.answer;
-                                let cls =
-                                  'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]';
-                                if (revealed) {
-                                  if (isAns) cls = 'border-[var(--ok)] bg-[var(--ok-soft)]';
-                                  else if (picked && !isAns)
-                                    cls = 'border-[var(--accent)] bg-[var(--accent-soft)]';
-                                } else if (picked) {
-                                  cls = 'border-[var(--text)] bg-[var(--surface-alt)]';
-                                }
-                                return (
-                                  <button
-                                    key={opt.key}
-                                    type="button"
-                                    disabled={revealed}
-                                    onClick={() =>
-                                      setExtraSelections((prev) => ({
-                                        ...prev,
-                                        [eq.number]: prev[eq.number] === opt.key ? '' : opt.key,
-                                      }))
-                                    }
-                                    className={`w-full text-left p-2.5 border rounded-[4px] flex items-start gap-2.5 text-sm ${cls} ${
-                                      revealed ? 'cursor-default' : 'cursor-pointer'
-                                    }`}
-                                  >
-                                    <span className="shrink-0 w-6 h-6 border border-[var(--border-strong)] rounded-[3px] flex items-center justify-center text-xs font-bold bg-[var(--surface)]">
-                                      {opt.key}
-                                    </span>
-                                    <span className="leading-relaxed flex-1">{opt.text}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            {!extraRevealed[eq.number] ? (
-                              <div className="flex justify-end">
+                          <div className="space-y-2">
+                            {eq.options.map((opt) => {
+                              const picked = extraSelections[eq.number] === opt.key;
+                              const revealed = Boolean(extraRevealed[eq.number]);
+                              const isAns = opt.key === eq.answer;
+                              let cls =
+                                'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]';
+                              if (revealed) {
+                                if (isAns) cls = 'border-[var(--ok)] bg-[var(--ok-soft)]';
+                                else if (picked && !isAns)
+                                  cls = 'border-[var(--accent)] bg-[var(--accent-soft)]';
+                              } else if (picked) {
+                                cls = 'border-[var(--text)] bg-[var(--surface-alt)]';
+                              }
+                              return (
                                 <button
+                                  key={opt.key}
                                   type="button"
-                                  disabled={!extraSelections[eq.number]}
+                                  disabled={revealed}
                                   onClick={() =>
-                                    setExtraRevealed((prev) => ({ ...prev, [eq.number]: true }))
+                                    setExtraSelections((prev) => ({
+                                      ...prev,
+                                      [eq.number]: prev[eq.number] === opt.key ? '' : opt.key,
+                                    }))
                                   }
-                                  className="px-3.5 py-1.5 text-xs font-medium bg-[var(--accent)] text-white rounded-[4px] disabled:opacity-40 cursor-pointer"
-                                >
-                                  答え合わせ
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="pt-2 border-t border-[var(--border)] space-y-1 text-xs leading-relaxed">
-                                <div
-                                  className={`font-bold ${
-                                    extraSelections[eq.number] === eq.answer
-                                      ? 'text-[var(--ok)]'
-                                      : 'text-[var(--accent)]'
+                                  className={`w-full text-left p-2.5 border rounded-[4px] flex items-start gap-2.5 text-sm ${cls} ${
+                                    revealed ? 'cursor-default' : 'cursor-pointer'
                                   }`}
                                 >
-                                  {extraSelections[eq.number] === eq.answer ? '正解' : '不正解'}
-                                  （正答：{eq.answer}）
-                                </div>
-                                <p className="text-[var(--dim)]">{eq.explanation}</p>
-                              </div>
-                            )}
+                                  <span className="shrink-0 w-6 h-6 border border-[var(--border-strong)] rounded-[3px] flex items-center justify-center text-xs font-bold bg-[var(--surface)]">
+                                    {opt.key}
+                                  </span>
+                                  <span className="leading-relaxed flex-1">{opt.text}</span>
+                                </button>
+                              );
+                            })}
                           </div>
-                        )
-                      )}
+                          {!extraRevealed[eq.number] ? (
+                            <div className="flex justify-end">
+                              <button
+                                type="button"
+                                disabled={!extraSelections[eq.number]}
+                                onClick={() =>
+                                  setExtraRevealed((prev) => ({ ...prev, [eq.number]: true }))
+                                }
+                                className="px-3.5 py-1.5 text-xs font-medium bg-[var(--accent)] text-white rounded-[4px] disabled:opacity-40 cursor-pointer"
+                              >
+                                答え合わせ
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="pt-2 border-t border-[var(--border)] space-y-1 text-xs leading-relaxed">
+                              <div
+                                className={`font-bold ${
+                                  extraSelections[eq.number] === eq.answer
+                                    ? 'text-[var(--ok)]'
+                                    : 'text-[var(--accent)]'
+                                }`}
+                              >
+                                {extraSelections[eq.number] === eq.answer ? '正解' : '不正解'}
+                                （正答：{eq.answer}）
+                              </div>
+                              <p className="text-[var(--dim)]">{eq.explanation}</p>
+                            </div>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
