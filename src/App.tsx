@@ -44,6 +44,7 @@ import {
   toggleQuizBookmark,
   upsertManualMock,
 } from './utils/storage';
+import { AiConfig, loadAiConfig, saveAiConfig } from './services/aiService';
 import {
   fetchProgressFromCloud,
   flushCloudSync,
@@ -99,6 +100,7 @@ export const App: React.FC = () => {
   const progressRef = useRef<UserProgress>(progress);
   progressRef.current = progress;
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
+  const [aiConfig, setAiConfig] = useState<AiConfig>(() => loadAiConfig());
   const [user, setUser] = useState<User | null>(null);
   const [syncInfo, setSyncInfo] = useState<SyncStatusInfo>(() => getSyncStatus());
   const [highlightedFactId, setHighlightedFactId] = useState<string | null>(initialUrl.refFact);
@@ -580,6 +582,17 @@ export const App: React.FC = () => {
     setLegalPage(page);
   };
 
+  const handleChangeAiConfig = useCallback((next: AiConfig) => {
+    setAiConfig(next);
+    saveAiConfig(next);
+  }, []);
+
+  const openAiSettings = useCallback(() => {
+    setPermalinkParam(null);
+    setLegalPage(null);
+    setTab('settings');
+  }, []);
+
   const headerSyncLabel = !user
     ? 'ローカル保存'
     : syncInfo.state === 'syncing'
@@ -687,8 +700,10 @@ export const App: React.FC = () => {
             categoryNumber={permalinkTarget.categoryNumber}
             factMap={factMap}
             quizNotes={progress.quizNotes}
+            aiConfig={aiConfig}
             onSaveNote={handleSaveQuizNote}
             onReportQuiz={handleReportQuiz}
+            onOpenAiSettings={openAiSettings}
             onGoHome={() => {
               setPermalinkParam(null);
               setTab('overview');
@@ -756,6 +771,8 @@ export const App: React.FC = () => {
                 }}
                 onSaveNote={handleSaveQuizNote}
                 onReportQuiz={handleReportQuiz}
+                aiConfig={aiConfig}
+                onOpenAiSettings={openAiSettings}
               />
             )}
 
@@ -767,6 +784,7 @@ export const App: React.FC = () => {
                 viewMode={newsViewMode}
                 quizzes={quizzes}
                 progress={progress}
+                aiConfig={aiConfig}
                 onSelectIssue={(date) => setSelectedNewsDate(date)}
                 onChangeViewMode={(mode) => setNewsViewMode(mode)}
                 onToggleRead={(id) => {
@@ -787,6 +805,7 @@ export const App: React.FC = () => {
                   startSpecificQuizzes(ids, label, 'newsRelated')
                 }
                 onReportIssue={handleReportIssue}
+                onOpenAiSettings={openAiSettings}
               />
             )}
 
@@ -832,6 +851,9 @@ export const App: React.FC = () => {
                   return res.cleanedCount;
                 }}
                 onSaveNote={handleSaveQuizNote}
+                aiConfig={aiConfig}
+                onStartWeakReview={() => void startQuizMode('reviewWeak')}
+                onOpenAiSettings={openAiSettings}
               />
             )}
 
@@ -841,10 +863,12 @@ export const App: React.FC = () => {
                 syncInfo={syncInfo}
                 progress={progress}
                 theme={theme}
+                aiConfig={aiConfig}
                 onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                 onUpdateProgress={applyProgress}
                 onForceSync={handleForceSync}
                 onResetProgress={handleResetProgress}
+                onChangeAiConfig={handleChangeAiConfig}
               />
             )}
           </>

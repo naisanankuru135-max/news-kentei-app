@@ -8,13 +8,17 @@ import {
   resetPasswordByEmail,
   signUpWithEmail,
 } from '../services/firebaseSync';
+import { AiConfig } from '../services/aiService';
 import { normalizeProgress } from '../utils/storage';
+import { AiSettingsSection } from './AiSettingsSection';
 
 interface SettingsViewProps {
   user: User | null;
   syncInfo: SyncStatusInfo;
   progress: UserProgress;
   theme: 'light' | 'dark';
+  aiConfig: AiConfig;
+  onChangeAiConfig: (next: AiConfig) => void;
   onToggleTheme: () => void;
   onUpdateProgress: (next: UserProgress) => void;
   onForceSync: () => Promise<void>;
@@ -35,6 +39,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   syncInfo,
   progress,
   theme,
+  aiConfig,
+  onChangeAiConfig,
   onToggleTheme,
   onUpdateProgress,
   onForceSync,
@@ -386,6 +392,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </section>
+
+      {/* AI 学習アシスト設定 */}
+      <AiSettingsSection aiConfig={aiConfig} onChange={onChangeAiConfig} />
     </div>
   );
 };

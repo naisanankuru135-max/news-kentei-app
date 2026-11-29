@@ -204,6 +204,16 @@ export const LegalView: React.FC<LegalViewProps> = ({
                     <td className="p-2.5 text-[var(--dim)]">不具合報告・誤記訂正・ご意見の運営者通知および返信対応</td>
                   </tr>
                   <tr>
+                    <td className="p-2.5 font-medium">
+                      AI 学習アシスト利用先（Google Gemini API / DeepSeek / OpenAI互換 / Ecosia AI / 任意プロキシ・実行時のみ）
+                    </td>
+                    <td className="p-2.5 text-[var(--dim)]">
+                      ユーザーが実行した問題文・公式論点・質問文・記述回答・匿名化された集計値のみ（APIキーは端末{' '}
+                      <code>localStorage</code> のみ保存・クラウド非同期）
+                    </td>
+                    <td className="p-2.5 text-[var(--dim)]">AI 解説チューター、記述添削、予想問題生成、弱点カルテ診断の生成</td>
+                  </tr>
+                  <tr>
                     <td className="p-2.5 font-medium">Google AdSense（広告有効化時）</td>
                     <td className="p-2.5 text-[var(--dim)]">閲覧URL、IPアドレス、Cookie識別子、端末情報</td>
                     <td className="p-2.5 text-[var(--dim)]">広告の表示、不正クリック防止、配信最適化</td>

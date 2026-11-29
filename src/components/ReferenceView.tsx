@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, RotateCcw, Search, StickyNote } from 'lucide-react';
+import { ChevronDown, ChevronRight, PenLine, RotateCcw, Search, Sparkles, StickyNote } from 'lucide-react';
 import { ALL_CATEGORIES, TOTAL_FACT_COUNT, TOTAL_QUIZ_COUNT } from '../data/dataLoader';
+import { AiConfig } from '../services/aiService';
 import { FactItem, QuizMode, QuizQuestion, SpacedRepetitionItem, UserProgress } from '../types/app';
+import { EssayTask, buildEssayTaskFromFact } from '../utils/aiPrompts';
 import { addDays, getTodayString } from '../utils/storage';
+import { ReferenceSubTab } from '../utils/urlState';
 import { AdSlot } from './AdSlot';
+import { AiEssayWorkbench } from './AiEssayWorkbench';
+import { AiWeaknessDiagnosisCard } from './AiWeaknessDiagnosisCard';
 
 type StageFilter =
   | 'all'
@@ -56,13 +61,14 @@ interface ReferenceViewProps {
   facts: FactItem[];
   loading: boolean;
   highlightedFactId: string | null;
-  initialSubTab?: 'dictionary' | 'review' | 'analytics';
+  aiConfig: AiConfig;
+  initialSubTab?: ReferenceSubTab;
   initialSearchMode?: 'facts' | 'quizzes';
   initialCategoryFilter?: string;
   initialStageFilter?: string;
   initialSearch?: string;
   onUrlFilterChange?: (patch: {
-    refSub?: 'dictionary' | 'review' | 'analytics';
+    refSub?: ReferenceSubTab;
     refMode?: 'facts' | 'quizzes';
     refCategory?: string;
     refStage?: string;
@@ -73,6 +79,8 @@ interface ReferenceViewProps {
   onResetQuizProgress: (quizId: string) => void;
   onCleanOrphanData: () => number;
   onSaveNote: (quizId: string, text: string) => void;
+  onStartWeakReview: () => void;
+  onOpenAiSettings: () => void;
 }
 
 function highlightMatch(text: string, query: string): React.ReactNode {
@@ -105,6 +113,7 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
   facts,
   loading,
   highlightedFactId,
+  aiConfig,
   initialSubTab = 'dictionary',
   initialSearchMode = 'facts',
   initialCategoryFilter = 'すべて',
@@ -116,9 +125,12 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
   onResetQuizProgress,
   onCleanOrphanData,
   onSaveNote,
+  onStartWeakReview,
+  onOpenAiSettings,
 }) => {
   const today = getTodayString();
-  const [subTab, setSubTab] = useState<'dictionary' | 'review' | 'analytics'>(initialSubTab);
+  const [subTab, setSubTab] = useState<ReferenceSubTab>(initialSubTab);
+  const [selectedEssayTask, setSelectedEssayTask] = useState<EssayTask | null>(null);
   const [searchMode, setSearchMode] = useState<'facts' | 'quizzes'>(initialSearchMode);
   const [categoryFilter, setCategoryFilter] = useState<string>(initialCategoryFilter);
   const [stageFilter, setStageFilter] = useState<StageFilter>(
@@ -388,6 +400,21 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
           >
             学習分析・日別履歴
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSubTab('ai');
+              onUrlFilterChange?.({ refSub: 'ai' });
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm font-medium rounded-[4px] border cursor-pointer ${
+              subTab === 'ai'
+                ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)]'
+                : 'border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            AI論述・弱点診断
+          </button>
         </div>
       </div>
 
@@ -572,21 +599,35 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
                           </span>
                         )}
                       </div>
-                      {related.length > 0 && (
+                      <div className="flex items-center gap-3 shrink-0">
                         <button
                           type="button"
-                          onClick={() =>
-                            onPracticeQuizzes(
-                              related.map((q) => q.id),
-                              fact.topic || fact.section,
-                              'dictionarySearch'
-                            )
-                          }
-                          className="text-[var(--info)] hover:underline cursor-pointer tabular-nums"
+                          onClick={() => {
+                            setSelectedEssayTask(buildEssayTaskFromFact(fact));
+                            setSubTab('ai');
+                            onUrlFilterChange?.({ refSub: 'ai' });
+                          }}
+                          className="inline-flex items-center gap-1 text-[var(--dim)] hover:text-[var(--text)] cursor-pointer"
                         >
-                          関連問題（{related.length}問）を解く →
+                          <PenLine className="w-3 h-3" />
+                          記述練習 →
                         </button>
-                      )}
+                        {related.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onPracticeQuizzes(
+                                related.map((q) => q.id),
+                                fact.topic || fact.section,
+                                'dictionarySearch'
+                              )
+                            }
+                            className="text-[var(--info)] hover:underline cursor-pointer tabular-nums"
+                          >
+                            関連問題（{related.length}問）を解く →
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-sm leading-relaxed">{highlightMatch(fact.factText, search)}</p>
                   </div>
@@ -968,6 +1009,29 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
             </div>
           </section>
 
+          {/* AI弱点カルテへの導線 */}
+          <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-sm font-bold flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[var(--info)]" />
+                AI 弱点カルテ診断＆1級記述トレーニング
+              </div>
+              <p className="text-xs text-[var(--dim)]">
+                分野別正答率・誤答履歴（匿名統計のみ）をもとに、AIが優先復習プランを提案します。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('ai');
+                onUrlFilterChange?.({ refSub: 'ai' });
+              }}
+              className="px-3.5 py-2 text-xs font-medium bg-[var(--text)] text-[var(--bg)] rounded-[4px] cursor-pointer"
+            >
+              AI弱点カルテを診断する →
+            </button>
+          </section>
+
           {/* 分野別内訳 */}
           <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-3">
             <h3 className="font-serif-jp text-lg font-bold border-b border-[var(--border)] pb-3">
@@ -995,6 +1059,24 @@ export const ReferenceView: React.FC<ReferenceViewProps> = ({
               })}
             </div>
           </section>
+        </div>
+      )}
+
+      {subTab === 'ai' && (
+        <div className="space-y-6">
+          <AiEssayWorkbench
+            facts={facts}
+            initialTask={selectedEssayTask}
+            aiConfig={aiConfig}
+            onOpenAiSettings={onOpenAiSettings}
+          />
+          <AiWeaknessDiagnosisCard
+            progress={progress}
+            quizzes={quizzes}
+            aiConfig={aiConfig}
+            onPracticeWeak={onStartWeakReview}
+            onOpenAiSettings={onOpenAiSettings}
+          />
         </div>
       )}
     </div>

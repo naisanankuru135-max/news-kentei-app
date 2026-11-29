@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronLeft, Copy, Flag, RotateCcw, StickyNote } from 'lucide-react';
+import { AiConfig } from '../services/aiService';
 import { FactItem, OptionKey, QuizNoteEntry, QuizQuestion } from '../types/app';
 import { shuffleWithSeed } from '../utils/prng';
 import { isAnswerFullyCorrect } from '../utils/storage';
 import { AdSlot } from './AdSlot';
+import { AiQuizTutorPanel } from './AiQuizTutorPanel';
 
 interface QuizPermalinkViewProps {
   quiz: QuizQuestion;
@@ -11,10 +13,12 @@ interface QuizPermalinkViewProps {
   categoryNumber: number;
   factMap: Map<string, FactItem>;
   quizNotes?: Record<string, QuizNoteEntry>;
+  aiConfig: AiConfig;
   onSaveNote: (quizId: string, text: string) => void;
   onReportQuiz: (quiz: QuizQuestion) => void;
   onGoHome: () => void;
   onJumpToFact: (factId: string) => void;
+  onOpenAiSettings: () => void;
 }
 
 export const QuizPermalinkView: React.FC<QuizPermalinkViewProps> = ({
@@ -23,10 +27,12 @@ export const QuizPermalinkView: React.FC<QuizPermalinkViewProps> = ({
   categoryNumber,
   factMap,
   quizNotes,
+  aiConfig,
   onSaveNote,
   onReportQuiz,
   onGoHome,
   onJumpToFact,
+  onOpenAiSettings,
 }) => {
   const [selected, setSelected] = useState<OptionKey[]>([]);
   const [revealed, setRevealed] = useState(false);
@@ -240,6 +246,24 @@ export const QuizPermalinkView: React.FC<QuizPermalinkViewProps> = ({
                 })}
               </div>
             )}
+
+            <AiQuizTutorPanel
+              quiz={quiz}
+              displayedOptions={displayedOptions}
+              userAnswers={selected}
+              relatedFacts={(quiz.coveredFactIds || [])
+                .map((fid) => factMap.get(fid))
+                .filter((f): f is FactItem => Boolean(f))}
+              aiConfig={aiConfig}
+              existingNote={noteDraft}
+              onSaveNote={(nextText) => {
+                setNoteDraft(nextText);
+                setNoteOpen(true);
+                setNoteSaved(true);
+                onSaveNote(quiz.id, nextText);
+              }}
+              onOpenAiSettings={onOpenAiSettings}
+            />
 
             <AdSlot placement="explanation" className="mt-2" />
           </div>

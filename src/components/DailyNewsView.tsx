@@ -7,20 +7,38 @@ import {
   Copy,
   Flag,
   Maximize2,
+  PenLine,
   Printer,
   RotateCcw,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { dataUrl, loadDailyNewsIssue } from '../data/dataLoader';
+import {
+  AiConfig,
+  canRunInAppAi,
+  extractJsonFromAiText,
+  getAiModeLabel,
+  runAiCompletion,
+} from '../services/aiService';
 import {
   DailyNewsIndexItem,
   DailyNewsIssue,
   QuizQuestion,
   UserProgress,
 } from '../types/app';
+import {
+  ExtraQuestionDifficulty,
+  GeneratedChoiceQuestion,
+  GeneratedEssayQuestion,
+  buildDailyNewsExtraQuestionsPrompt,
+  buildEssayTaskFromNews,
+} from '../utils/aiPrompts';
 import { findRelatedQuizzesForIssue } from '../utils/newsMatcher';
 import { AdSlot } from './AdSlot';
+import { AiEssayWorkbench } from './AiEssayWorkbench';
+import { AiExternalBar } from './AiExternalBar';
 
 interface DailyNewsViewProps {
   indexList: DailyNewsIndexItem[];
@@ -29,12 +47,14 @@ interface DailyNewsViewProps {
   viewMode: 'issue' | 'archive';
   quizzes: QuizQuestion[];
   progress: UserProgress;
+  aiConfig: AiConfig;
   onSelectIssue: (date: string) => void;
   onChangeViewMode: (mode: 'issue' | 'archive') => void;
   onToggleRead: (dateKey: string) => void;
   onToggleBookmark: (dateKey: string) => void;
   onPracticeRelated: (quizIds: string[], label: string) => void;
   onReportIssue: (date: string, title: string) => void;
+  onOpenAiSettings: () => void;
 }
 
 function formatDateHeading(iso: string, weekday?: string): string {
@@ -67,12 +87,14 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
   viewMode,
   quizzes,
   progress,
+  aiConfig,
   onSelectIssue,
   onChangeViewMode,
   onToggleRead,
   onToggleBookmark,
   onPracticeRelated,
   onReportIssue,
+  onOpenAiSettings,
 }) => {
   const latestDate = indexList[0]?.date || null;
   const activeDate = selectedDate || latestDate;
@@ -91,11 +113,29 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
 
+  // 日刊時事AI拡張（記述挑戦＆予想問題おかわり生成）
+  const [showFeatureEssay, setShowFeatureEssay] = useState<boolean>(false);
+  const [extraDifficulty, setExtraDifficulty] = useState<ExtraQuestionDifficulty>('grade2');
+  const [extraLoading, setExtraLoading] = useState<boolean>(false);
+  const [extraError, setExtraError] = useState<string | null>(null);
+  const [extraQuestions, setExtraQuestions] = useState<
+    Array<GeneratedChoiceQuestion | GeneratedEssayQuestion>
+  >([]);
+  const [extraRawFallback, setExtraRawFallback] = useState<string | null>(null);
+  const [extraSelections, setExtraSelections] = useState<Record<number, string>>({});
+  const [extraRevealed, setExtraRevealed] = useState<Record<number, boolean>>({});
+
   useEffect(() => {
     setSummaryCatFilter('すべて');
     setQSelections({});
     setQRevealed({});
     setLightboxIndex(null);
+    setShowFeatureEssay(false);
+    setExtraQuestions([]);
+    setExtraRawFallback(null);
+    setExtraError(null);
+    setExtraSelections({});
+    setExtraRevealed({});
     if (!activeDate || viewMode !== 'issue') return;
     let mounted = true;
     setIssueLoading(true);
@@ -175,6 +215,75 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
     if (!issue) return { quizzes: [], matchedKeywords: [], isExactKeywordMatch: false };
     return findRelatedQuizzesForIssue(issue, quizzes, 10);
   }, [issue, quizzes]);
+
+  const extraPrompt = useMemo(() => {
+    if (!issue) return null;
+    return buildDailyNewsExtraQuestionsPrompt(issue, extraDifficulty, 2);
+  }, [issue, extraDifficulty]);
+
+  const featureEssayTask = useMemo(() => {
+    if (!issue) return null;
+    return buildEssayTaskFromNews(issue);
+  }, [issue]);
+
+  const handleGenerateExtraQuestions = async () => {
+    if (!issue || !extraPrompt) return;
+    setExtraError(null);
+    setExtraQuestions([]);
+    setExtraRawFallback(null);
+    setExtraSelections({});
+    setExtraRevealed({});
+    setExtraLoading(true);
+    try {
+      const reply = await runAiCompletion({
+        config: aiConfig,
+        systemPrompt: extraPrompt.systemPrompt,
+        userPrompt: extraPrompt.userPrompt,
+        temperature: 0.45,
+        maxTokens: 1800,
+        expectJson: true,
+      });
+      const parsed = extractJsonFromAiText<Array<Record<string, unknown>>>(reply);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const normalized: Array<GeneratedChoiceQuestion | GeneratedEssayQuestion> = [];
+        parsed.forEach((raw, idx) => {
+          const num = Number(raw.number) || idx + 1;
+          if (extraDifficulty === 'essay' || raw.kind === 'essay') {
+            normalized.push({
+              kind: 'essay',
+              number: num,
+              question: String(raw.question || ''),
+              modelAnswer: String(raw.modelAnswer || ''),
+              explanation: String(raw.explanation || ''),
+            });
+          } else if (Array.isArray(raw.options) && raw.options.length === 4) {
+            normalized.push({
+              kind: 'choice',
+              number: num,
+              question: String(raw.question || ''),
+              options: raw.options.map((o: { key?: string; text?: string }, i: number) => ({
+                key: ((['ア', 'イ', 'ウ', 'エ'] as const)[i] || 'ア') as 'ア' | 'イ' | 'ウ' | 'エ',
+                text: String(o?.text || ''),
+              })),
+              answer: String(raw.answer || 'ア').trim() as 'ア' | 'イ' | 'ウ' | 'エ',
+              explanation: String(raw.explanation || ''),
+            });
+          }
+        });
+        if (normalized.length > 0) {
+          setExtraQuestions(normalized);
+        } else {
+          setExtraRawFallback(reply);
+        }
+      } else {
+        setExtraRawFallback(reply);
+      }
+    } catch (err) {
+      setExtraError(err instanceof Error ? err.message : '予想問題の生成に失敗しました。');
+    } finally {
+      setExtraLoading(false);
+    }
+  };
 
   const filteredArchive = useMemo(() => {
     const q = archiveQuery.trim().toLowerCase();
@@ -629,6 +738,30 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                   </div>
                 ))}
               </div>
+
+              {featureEssayTask && (
+                <div className="no-print pt-4 border-t border-[var(--border)] space-y-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowFeatureEssay((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[var(--border-strong)] rounded-[4px] bg-[var(--bg)] hover:border-[var(--info)] text-[var(--text)] cursor-pointer"
+                  >
+                    <PenLine className="w-3.5 h-3.5 text-[var(--info)]" />
+                    {showFeatureEssay
+                      ? '1級記述・論述トレーニングを閉じる'
+                      : 'この重要事項で1級記述・論述に挑戦（AI添削対応）'}
+                  </button>
+                  {showFeatureEssay && (
+                    <AiEssayWorkbench
+                      facts={[]}
+                      initialTask={featureEssayTask}
+                      aiConfig={aiConfig}
+                      onOpenAiSettings={onOpenAiSettings}
+                      title="本日の特集テーマ・1級記述トレーニング"
+                    />
+                  )}
+                </div>
+              )}
             </section>
           )}
 
@@ -738,6 +871,191 @@ export const DailyNewsView: React.FC<DailyNewsViewProps> = ({
                   );
                 })}
               </div>
+
+              {/* AIで予想問題をおかわり生成 */}
+              {extraPrompt && (
+                <div className="no-print pt-5 border-t border-[var(--border)] space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-sm font-bold">
+                      <Sparkles className="w-4 h-4 text-[var(--info)]" />
+                      AIで予想問題をおかわり生成（記事内容に準拠）
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onOpenAiSettings}
+                      className="text-xs text-[var(--info)] hover:underline cursor-pointer"
+                    >
+                      {getAiModeLabel(aiConfig)}（変更）
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {(
+                      [
+                        { id: 'grade2', label: '2級レベル（4択）' },
+                        { id: 'grade1', label: '1級レベル（高難度）' },
+                        { id: 'essay', label: '記述・論述式' },
+                      ] as const
+                    ).map((lv) => (
+                      <button
+                        key={lv.id}
+                        type="button"
+                        onClick={() => setExtraDifficulty(lv.id)}
+                        className={`px-3 py-1.5 border rounded-[4px] cursor-pointer ${
+                          extraDifficulty === lv.id
+                            ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                            : 'border-[var(--border)] text-[var(--dim)] bg-[var(--bg)]'
+                        }`}
+                      >
+                        {lv.label}
+                      </button>
+                    ))}
+                    {canRunInAppAi(aiConfig) && (
+                      <button
+                        type="button"
+                        disabled={extraLoading}
+                        onClick={() => void handleGenerateExtraQuestions()}
+                        className="px-4 py-1.5 font-medium bg-[var(--info)] text-white rounded-[4px] disabled:opacity-40 cursor-pointer"
+                      >
+                        {extraLoading ? '生成中...' : 'アプリ内AIで2問生成'}
+                      </button>
+                    )}
+                  </div>
+
+                  <AiExternalBar
+                    prompt={extraPrompt.externalPrompt}
+                    preferredProvider={aiConfig.externalProvider}
+                    label="APIなしで外部AIに作成してもらう"
+                    compact
+                  />
+
+                  {extraError && (
+                    <div className="p-3 border border-[var(--accent)]/50 bg-[var(--accent-soft)] rounded-[4px] text-xs text-[var(--accent)]">
+                      {extraError}
+                    </div>
+                  )}
+
+                  {extraRawFallback && (
+                    <div className="p-4 border border-[var(--border-strong)] bg-[var(--bg)] rounded-[4px] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+                      {extraRawFallback}
+                    </div>
+                  )}
+
+                  {extraQuestions.length > 0 && (
+                    <div className="space-y-4">
+                      {extraQuestions.map((eq) =>
+                        eq.kind === 'essay' ? (
+                          <div
+                            key={`ex-e-${eq.number}`}
+                            className="p-4 border border-[var(--border-strong)] bg-[var(--bg)] rounded-[4px] space-y-2.5"
+                          >
+                            <div className="text-sm font-medium leading-relaxed">
+                              <span className="font-bold text-[var(--info)] mr-2">
+                                追加 問{eq.number}（記述）.
+                              </span>
+                              {eq.question}
+                            </div>
+                            <details className="text-xs leading-relaxed">
+                              <summary className="text-[var(--info)] cursor-pointer font-medium">
+                                模範解答・解説を見る
+                              </summary>
+                              <div className="mt-2 p-3 border border-[var(--border)] bg-[var(--surface)] rounded-[4px] space-y-2">
+                                <div>
+                                  <div className="font-bold text-[var(--dim)] mb-0.5">模範解答例</div>
+                                  <p className="text-sm">{eq.modelAnswer}</p>
+                                </div>
+                                {eq.explanation && (
+                                  <div>
+                                    <div className="font-bold text-[var(--dim)] mb-0.5">採点の着眼点</div>
+                                    <p className="text-[var(--dim)]">{eq.explanation}</p>
+                                  </div>
+                                )}
+                              </div>
+                            </details>
+                          </div>
+                        ) : (
+                          <div
+                            key={`ex-c-${eq.number}`}
+                            className="p-4 border border-[var(--border-strong)] bg-[var(--bg)] rounded-[4px] space-y-3"
+                          >
+                            <div className="text-sm font-medium leading-relaxed">
+                              <span className="font-bold text-[var(--info)] mr-2">
+                                追加 問{eq.number}.
+                              </span>
+                              {eq.question}
+                            </div>
+                            <div className="space-y-2">
+                              {eq.options.map((opt) => {
+                                const picked = extraSelections[eq.number] === opt.key;
+                                const revealed = Boolean(extraRevealed[eq.number]);
+                                const isAns = opt.key === eq.answer;
+                                let cls =
+                                  'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]';
+                                if (revealed) {
+                                  if (isAns) cls = 'border-[var(--ok)] bg-[var(--ok-soft)]';
+                                  else if (picked && !isAns)
+                                    cls = 'border-[var(--accent)] bg-[var(--accent-soft)]';
+                                } else if (picked) {
+                                  cls = 'border-[var(--text)] bg-[var(--surface-alt)]';
+                                }
+                                return (
+                                  <button
+                                    key={opt.key}
+                                    type="button"
+                                    disabled={revealed}
+                                    onClick={() =>
+                                      setExtraSelections((prev) => ({
+                                        ...prev,
+                                        [eq.number]: prev[eq.number] === opt.key ? '' : opt.key,
+                                      }))
+                                    }
+                                    className={`w-full text-left p-2.5 border rounded-[4px] flex items-start gap-2.5 text-sm ${cls} ${
+                                      revealed ? 'cursor-default' : 'cursor-pointer'
+                                    }`}
+                                  >
+                                    <span className="shrink-0 w-6 h-6 border border-[var(--border-strong)] rounded-[3px] flex items-center justify-center text-xs font-bold bg-[var(--surface)]">
+                                      {opt.key}
+                                    </span>
+                                    <span className="leading-relaxed flex-1">{opt.text}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {!extraRevealed[eq.number] ? (
+                              <div className="flex justify-end">
+                                <button
+                                  type="button"
+                                  disabled={!extraSelections[eq.number]}
+                                  onClick={() =>
+                                    setExtraRevealed((prev) => ({ ...prev, [eq.number]: true }))
+                                  }
+                                  className="px-3.5 py-1.5 text-xs font-medium bg-[var(--accent)] text-white rounded-[4px] disabled:opacity-40 cursor-pointer"
+                                >
+                                  答え合わせ
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="pt-2 border-t border-[var(--border)] space-y-1 text-xs leading-relaxed">
+                                <div
+                                  className={`font-bold ${
+                                    extraSelections[eq.number] === eq.answer
+                                      ? 'text-[var(--ok)]'
+                                      : 'text-[var(--accent)]'
+                                  }`}
+                                >
+                                  {extraSelections[eq.number] === eq.answer ? '正解' : '不正解'}
+                                  （正答：{eq.answer}）
+                                </div>
+                                <p className="text-[var(--dim)]">{eq.explanation}</p>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
           )}
 

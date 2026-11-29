@@ -10,9 +10,11 @@ import {
   ResumeSession,
   UserProgress,
 } from '../types/app';
+import { AiConfig } from '../services/aiService';
 import { shuffleWithSeed } from '../utils/prng';
 import { isAnswerFullyCorrect } from '../utils/storage';
 import { AdSlot } from './AdSlot';
+import { AiQuizTutorPanel } from './AiQuizTutorPanel';
 
 interface QuizViewProps {
   progress: UserProgress;
@@ -22,6 +24,7 @@ interface QuizViewProps {
   quizzesLoading: boolean;
   session: ResumeSession | null;
   paused: boolean;
+  aiConfig: AiConfig;
   onStartMode: (mode: QuizMode, category?: string, maxCount?: number) => void;
   onResumePaused: () => void;
   onPauseSession: () => void;
@@ -39,6 +42,7 @@ interface QuizViewProps {
   onJumpToFact: (factId: string) => void;
   onSaveNote: (quizId: string, text: string) => void;
   onReportQuiz: (quiz: QuizQuestion) => void;
+  onOpenAiSettings: () => void;
 }
 
 const MODE_LABELS: Record<QuizMode, string> = {
@@ -79,6 +83,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
   quizzesLoading,
   session,
   paused,
+  aiConfig,
   onStartMode,
   onResumePaused,
   onPauseSession,
@@ -90,6 +95,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
   onJumpToFact,
   onSaveNote,
   onReportQuiz,
+  onOpenAiSettings,
 }) => {
   const [selected, setSelected] = useState<OptionKey[]>([]);
   const [revealed, setRevealed] = useState(false);
@@ -885,6 +891,24 @@ export const QuizView: React.FC<QuizViewProps> = ({
                 })}
               </div>
             )}
+
+            <AiQuizTutorPanel
+              quiz={currentQuiz}
+              displayedOptions={displayedOptions}
+              userAnswers={selected}
+              relatedFacts={(currentQuiz.coveredFactIds || [])
+                .map((fid) => factMap.get(fid))
+                .filter((f): f is FactItem => Boolean(f))}
+              aiConfig={aiConfig}
+              existingNote={noteDraft}
+              onSaveNote={(nextText) => {
+                setNoteDraft(nextText);
+                setNoteOpen(true);
+                setNoteSaved(true);
+                onSaveNote(currentQuiz.id, nextText);
+              }}
+              onOpenAiSettings={onOpenAiSettings}
+            />
 
             <AdSlot placement="explanation" className="mt-2" />
           </div>

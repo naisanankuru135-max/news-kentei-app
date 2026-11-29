@@ -2,7 +2,7 @@ import { FeedbackContextRef, FeedbackType } from '../services/feedbackService';
 
 export type AppTab = 'overview' | 'quiz' | 'reference' | 'settings' | 'news';
 export type LegalPageType = 'privacy' | 'disclaimer' | 'about' | 'contact';
-export type ReferenceSubTab = 'dictionary' | 'review' | 'analytics';
+export type ReferenceSubTab = 'dictionary' | 'review' | 'analytics' | 'ai';
 export type ReferenceSearchMode = 'facts' | 'quizzes';
 
 export interface AppUrlState {
@@ -23,7 +23,7 @@ export interface AppUrlState {
 
 const VALID_TABS = new Set<AppTab>(['overview', 'quiz', 'reference', 'settings', 'news']);
 const VALID_LEGAL = new Set<LegalPageType>(['privacy', 'disclaimer', 'about', 'contact']);
-const VALID_REF_SUB = new Set<ReferenceSubTab>(['dictionary', 'review', 'analytics']);
+const VALID_REF_SUB = new Set<ReferenceSubTab>(['dictionary', 'review', 'analytics', 'ai']);
 const VALID_REF_MODE = new Set<ReferenceSearchMode>(['facts', 'quizzes']);
 const VALID_FEEDBACK_TYPES = new Set<FeedbackType>(['content_error', 'bug', 'feature', 'inquiry']);
 
@@ -186,6 +186,7 @@ export function buildDocumentTitle(
       dictionary: '論点・問題検索',
       review: '忘却曲線・復習管理',
       analytics: '分野分析・学習履歴',
+      ai: 'AI論述・弱点診断',
     };
     return `${subMap[state.refSub]} | 論点・分析 | ${BASE_SITE_TITLE}`;
   }
