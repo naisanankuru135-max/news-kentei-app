@@ -205,7 +205,7 @@ export const LegalView: React.FC<LegalViewProps> = ({
                   </tr>
                   <tr>
                     <td className="p-2.5 font-medium">
-                      AI 学習アシスト利用先（Google Gemini API / DeepSeek / OpenAI互換 / Ecosia AI / 任意プロキシ・実行時のみ）
+                      AI 学習アシスト利用先（Google Gemini API / DeepSeek / OpenAI互換 / Ecosia AI・実行時のみ）
                     </td>
                     <td className="p-2.5 text-[var(--dim)]">
                       ユーザーが実行した問題文・公式論点・質問文・記述回答・匿名化された集計値のみ（APIキーは端末{' '}

@@ -8,13 +8,12 @@
 - **論点・分析**: 公式論点辞書・問題全文の学習段階別検索（`メモあり` 絞り込み対応）、忘却曲線管理、14日間学習履歴と再演習、AI 1級記述・論述練習＆4軸添削、AI 匿名化弱点診断
 - **設定・同期**: Firebase Authentication（Google / メール+パスワード）＋ Firestore による端末間同期（自分用メモもタイムスタンプ同期）、PWA オフラインキャッシュ対応、ハイブリッド AI 学習設定（端末 `localStorage` 限定保存）
 - **日刊時事**: Google Drive から取り込んだ毎日の時事まとめ・図解（拡大ライトボックス前後送り対応）・重要事項解説・読解力確認用予想問題・AI 1級記述チャレンジ＆予想問題おかわり生成（2級/1級/記述式）・収録問題関連演習・紙面印刷対応
-- **ハイブリッド AI 学習アシスト**: 解説チューター、1級記述演習＆採点、予想問題生成、匿名化弱点カルテ診断に対応。API キー不要の外部連携（**Ecosia AI** / **DeepSeek**）を標準搭載しつつ、個人 API キー（Google Gemini / DeepSeek 等の OpenAI 互換 API）、ブラウザ内蔵 Chrome Prompt API（実験的）、任意の自前プロキシ（Cloudflare Pages Functions `/api/ai`）を切り替え可能。
+- **ハイブリッド AI 学習アシスト**: 解説チューター、1級記述演習＆採点、予想問題生成、匿名化弱点カルテ診断に対応。API キー不要の外部連携（**Ecosia AI** / **DeepSeek**）を標準搭載しつつ、個人 API キー（Google Gemini / DeepSeek 等の OpenAI 互換 API）に切り替え可能。
 - **お問い合わせ・法務**: Cloudflare Pages Functions (`/api/feedback`) 経由の Discord 通知連携お問い合わせフォーム（環境変数 `DISCORD_WEBHOOK_URL`）、プライバシーポリシー、免責事項
 
 ## AI 学習アシストの設定（任意）
 - **既定（API 不要）**: プロンプトを自動生成し、ワンクリックで **Ecosia AI** (`https://www.ecosia.org/chat`) または **DeepSeek** (`https://chat.deepseek.com/`) へ遷移・コピーできます。
 - **個人 API キー（BYOK）**: 「設定」タブから Google Gemini API キーまたは OpenAI 互換 API キー（DeepSeek 等）をブラウザの `localStorage` に保存できます（Firestore や JSON バックアップには同期・出力されません）。
-- **共有 AI プロキシ（任意）**: Cloudflare Pages の **Settings → Environment variables** にシークレット `GEMINI_API_KEY`（および必要に応じて `AI_DAILY_LIMIT`, `GEMINI_MODEL`）を設定すると、`functions/api/ai.ts` (`/api/ai`) が自動有効化されます。未設定時は `503 NOT_CONFIGURED` を返し、他モードへフォールバックします。
 
 ## お問い合わせ（Discord 通知）の設定
 本アプリは公開リポジトリのため、フロントエンドには Webhook URL を記載しません。

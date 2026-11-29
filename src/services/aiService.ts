@@ -1,6 +1,5 @@
-export type AiMode = 'external' | 'gemini' | 'openai_compatible' | 'builtin' | 'proxy';
+export type AiMode = 'external' | 'gemini' | 'openai_compatible';
 export type ExternalAiProvider = 'ecosia' | 'deepseek';
-export type BuiltinAiAvailability = 'available' | 'downloadable' | 'unavailable';
 
 export interface AiConfig {
   mode: AiMode;
@@ -28,8 +27,6 @@ export const VALID_AI_MODES = new Set<AiMode>([
   'external',
   'gemini',
   'openai_compatible',
-  'builtin',
-  'proxy',
 ]);
 
 export function loadAiConfig(): AiConfig {
@@ -89,7 +86,6 @@ export function canRunInAppAi(cfg: AiConfig): boolean {
   if (cfg.mode === 'openai_compatible') {
     return cfg.openaiApiKey.trim().length > 0 && cfg.openaiBaseUrl.trim().length > 0;
   }
-  if (cfg.mode === 'builtin' || cfg.mode === 'proxy') return true;
   return false;
 }
 
@@ -103,58 +99,11 @@ export function getAiModeLabel(cfg: AiConfig): string {
       return cfg.openaiApiKey.trim()
         ? `OpenAI互換 API（${cfg.openaiModel}）`
         : 'OpenAI互換 API（キー未設定）';
-    case 'builtin':
-      return 'ブラウザ内蔵AI';
-    case 'proxy':
-      return 'サイト内蔵お試し枠';
     case 'external':
     default:
       return cfg.externalProvider === 'deepseek'
         ? '外部AI連携（DeepSeek）'
         : '外部AI連携（Ecosia AI）';
-  }
-}
-
-interface ChromeLanguageModelSession {
-  prompt(input: string): Promise<string>;
-  destroy?: () => void;
-}
-
-interface ChromeLanguageModelFactory {
-  availability?: () => Promise<string>;
-  capabilities?: () => Promise<{ available?: string }>;
-  create?: (opts?: { systemPrompt?: string }) => Promise<ChromeLanguageModelSession>;
-}
-
-function getBuiltinFactory(): ChromeLanguageModelFactory | null {
-  if (typeof globalThis === 'undefined') return null;
-  const g = globalThis as unknown as {
-    LanguageModel?: ChromeLanguageModelFactory;
-    ai?: { languageModel?: ChromeLanguageModelFactory };
-  };
-  return g.LanguageModel || g.ai?.languageModel || null;
-}
-
-export async function detectBrowserBuiltinAi(): Promise<BuiltinAiAvailability> {
-  try {
-    const factory = getBuiltinFactory();
-    if (!factory) return 'unavailable';
-    if (typeof factory.availability === 'function') {
-      const status = await factory.availability();
-      if (status === 'available' || status === 'readily') return 'available';
-      if (status === 'downloadable' || status === 'after-download' || status === 'downloading') {
-        return 'downloadable';
-      }
-      return 'unavailable';
-    }
-    if (typeof factory.capabilities === 'function') {
-      const cap = await factory.capabilities();
-      if (cap?.available === 'readily') return 'available';
-      if (cap?.available === 'after-download') return 'downloadable';
-    }
-    return typeof factory.create === 'function' ? 'available' : 'unavailable';
-  } catch {
-    return 'unavailable';
   }
 }
 
@@ -283,7 +232,9 @@ export async function runAiCompletion({
   expectJson = false,
 }: RunAiCompletionParams): Promise<string> {
   if (config.mode === 'external') {
-    throw new Error('現在のAI設定は「外部AI連携（Ecosia / DeepSeek）」です。アプリ内実行にはAPI設定またはお試し枠をご利用ください。');
+    throw new Error(
+      '現在のAI設定は「外部AI連携（Ecosia / DeepSeek）」です。アプリ内実行にはご自身のAPIキー（BYOK）を設定してください。'
+    );
   }
 
   if (config.mode === 'gemini') {
@@ -363,57 +314,7 @@ export async function runAiCompletion({
     return text;
   }
 
-  if (config.mode === 'builtin') {
-    const factory = getBuiltinFactory();
-    const availability = await detectBrowserBuiltinAi();
-    if (!factory || typeof factory.create !== 'function' || availability === 'unavailable') {
-      throw new Error('お使いのブラウザは組み込みAI（Chrome Prompt API）に対応していないか、無効になっています。');
-    }
-    const session = await factory.create({ systemPrompt });
-    try {
-      const text = (await session.prompt(userPrompt)).trim();
-      if (!text) throw new Error('ブラウザ内蔵AIから空の応答が返されました。');
-      return text;
-    } finally {
-      session.destroy?.();
-    }
-  }
-
-  // 'proxy'
-  const endpoint =
-    (import.meta.env.VITE_AI_PROXY_ENDPOINT as string | undefined)?.trim() || './api/ai';
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemPrompt,
-      userPrompt,
-      expectJson,
-    }),
-  });
-
-  const payload = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    text?: string;
-    code?: string;
-    error?: string;
-  };
-
-  if (!res.ok || !payload.ok || !payload.text) {
-    if (res.status === 503 && payload.code === 'NOT_CONFIGURED') {
-      throw new Error(
-        '現在サイト内蔵お試し枠は未設定のため利用できません。設定・同期タブから「Ecosia AI / DeepSeek 連携」または「ご自身のAPIキー（BYOK）」をご利用ください。'
-      );
-    }
-    if (res.status === 429) {
-      throw new Error(
-        payload.error || '本日のお試し利用上限に達しました。Ecosia / DeepSeek連携またはBYOKをご利用ください。'
-      );
-    }
-    throw new Error(payload.error || `お試しAIプロキシでエラーが発生しました (HTTP ${res.status})。`);
-  }
-
-  return payload.text.trim();
+  throw new Error('現在のAI設定ではアプリ内実行を利用できません。設定・同期タブをご確認ください。');
 }
 
 export async function testAiConnection(

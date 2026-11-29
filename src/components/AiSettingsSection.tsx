@@ -1,11 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Eye, EyeOff, ShieldAlert, Sparkles, Trash2 } from 'lucide-react';
 import {
   AiConfig,
   AiMode,
-  BuiltinAiAvailability,
   clearAiKeys,
-  detectBrowserBuiltinAi,
   testAiConnection,
 } from '../services/aiService';
 
@@ -30,27 +28,12 @@ const MODE_OPTIONS: Array<{ id: AiMode; label: string; desc: string }> = [
     label: 'DeepSeek / OpenAI互換 API（BYOK）',
     desc: 'DeepSeek API（api.deepseek.com）や OpenAI 互換エンドポイントをご自身のキーでアプリ内実行します。',
   },
-  {
-    id: 'builtin',
-    label: 'ブラウザ内蔵AI（Chrome Prompt API）',
-    desc: '対応する PC版 Chrome 等に組み込まれたローカルモデルを APIキー・通信コストゼロで利用します。',
-  },
-  {
-    id: 'proxy',
-    label: 'サイト内蔵お試し枠（プロキシ）',
-    desc: '運営側のサーバープロキシ（/api/ai）が有効な場合のみ、回数制限付きでアプリ内お試し利用できます。',
-  },
 ];
 
 export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, onChange }) => {
   const [showKey, setShowKey] = useState(false);
-  const [builtinStatus, setBuiltinStatus] = useState<BuiltinAiAvailability>('unavailable');
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
-
-  useEffect(() => {
-    void detectBrowserBuiltinAi().then(setBuiltinStatus);
-  }, []);
 
   const handleTest = async () => {
     setTesting(true);
@@ -65,13 +48,6 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, 
     onChange(next);
     setTestResult({ ok: true, message: '保存されていた APIキーを端末から削除しました。' });
   };
-
-  const builtinLabel =
-    builtinStatus === 'available'
-      ? '利用可能（対応ブラウザ検出）'
-      : builtinStatus === 'downloadable'
-        ? 'モデルダウンロードで利用可能'
-        : '非対応または無効（PC版 Chrome 等の実験機能が必要）';
 
   return (
     <section className="border border-[var(--border)] bg-[var(--surface)] rounded-[4px] p-5 space-y-4">
@@ -295,13 +271,6 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ aiConfig, 
               />
             </div>
           </div>
-        </div>
-      )}
-
-      {/* ブラウザ内蔵AI状態 */}
-      {aiConfig.mode === 'builtin' && (
-        <div className="pt-3 border-t border-[var(--border)] text-xs text-[var(--dim)]">
-          検出結果: <strong className="text-[var(--text)]">{builtinLabel}</strong>
         </div>
       )}
 
